@@ -123,6 +123,18 @@ public final class McnrMixinSupport {
         VOICE_UDP_BRIDGE.closeAll();
     }
 
+    /** 通过动态代理构造 Simple Voice Chat 的 RawUdpPacket 实例，避免编译期依赖对方接口。 */
+    public static Object createVoiceRawUdpPacket(byte[] payload, SocketAddress address) {
+        try {
+            Class<?> packetType = Class.forName("de.maxhenkel.voicechat.api.RawUdpPacket", false,
+                    McnrMixinSupport.class.getClassLoader());
+            return createRawUdpPacket(packetType, payload, address);
+        } catch (ClassNotFoundException | LinkageError err) {
+            LOGGER.debug("未找到语音 Mod RawUdpPacket 接口（忽略）：{}", err.getMessage());
+            return null;
+        }
+    }
+
     /** 通过动态代理构造语音 Mod 的 RawUdpPacket 实例，避免编译期依赖对方接口。 */
     public static Object createRawUdpPacket(Class<?> packetType, byte[] payload, SocketAddress address) {
         if (packetType == null || !packetType.isInterface()) {

@@ -45,8 +45,8 @@ public abstract class SimpleVoiceChatUdpMixin {
             if (datagram == null) {
                 return;
             }
-            Object packet = McnrMixinSupport.createRawUdpPacket(
-                    cir.getReturnType(), datagram.getPayload(), datagram.getRemoteAddress());
+            Object packet = McnrMixinSupport.createVoiceRawUdpPacket(
+                    datagram.getPayload(), datagram.getRemoteAddress());
             if (packet != null) {
                 cir.setReturnValue(packet);
             }
