@@ -1,6 +1,6 @@
 # MC-Net-Router 自动化构建与测试流水线（纯 Windows + Forge 专版）
-# 对应根目录 project-docs 的 Phase 0 任务 0.2：rust-core-ci 与 java-forge-build 两个 Job。
-# 目标平台：仅 Windows x86_64；游戏版本：Minecraft 1.20.1 至最新；加载器：仅 Forge（Java 17）。
+# 对应 project-docs 第 3 节：rust-core-ci 与 java-forge-build 两个 Job。
+# 存在性门禁统一在 checkout 之后由 Step 级 `id: check` 写入 `$GITHUB_OUTPUT`（GitHub Actions 不支持在 Job 级 if 中调用 hashFiles）。
 # 说明：项目禁止在任何开发机上执行构建命令，全部编译与测试只在本流水线中运行。
 
 name: CI
@@ -22,8 +22,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # 唯一目标三元组：Windows x86_64
-  MCNR_RUST_TARGET: x86_64-pc-windows-msvc
 
 jobs:
   # ==================================================================
@@ -32,43 +30,60 @@ jobs:
   # ==================================================================
   rust-core-ci:
     name: Rust 核心测试与构建（Windows x86_64）
-    # Phase 1 之前 rust-core 尚不存在，此时跳过；一旦 Cargo.toml 落地即自动生效。
-    if: hashFiles('rust-core/Cargo.toml') != ''
     runs-on: windows-latest
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
 
+      - name: 检查 rust-core 源码是否存在
+        id: check
+        shell: bash
+        run: |
+          if [ -f "rust-core/Cargo.toml" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "rust-core/Cargo.toml 存在，继续执行 Rust 构建与测试"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "rust-core/Cargo.toml 不存在，跳过后续步骤"
+          fi
+
       - name: 安装 Rust 工具链（含目标平台标准库）
+        if: steps.check.outputs.exists == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
           targets: x86_64-pc-windows-msvc
 
       - name: 缓存 Cargo 依赖与构建产物
+        if: steps.check.outputs.exists == 'true'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust-core -> target
 
       - name: 代码格式检查（cargo fmt，仅提醒不阻断）
+        if: steps.check.outputs.exists == 'true'
         continue-on-error: true
         working-directory: rust-core
         run: cargo fmt --all -- --check
 
       - name: 静态检查（cargo clippy，仅提醒不阻断）
+        if: steps.check.outputs.exists == 'true'
         continue-on-error: true
         working-directory: rust-core
         run: cargo clippy --all-targets --all-features
 
       - name: 单元与集成测试（严格阻断门禁）
+        if: steps.check.outputs.exists == 'true'
         working-directory: rust-core
         run: cargo test --all-targets -- --nocapture
 
       - name: release 构建（Windows x86_64，严格阻断门禁）
+        if: steps.check.outputs.exists == 'true'
         working-directory: rust-core
         run: cargo build --release --target x86_64-pc-windows-msvc
 
       - name: 校验产物并生成 .sha256
+        if: steps.check.outputs.exists == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -89,6 +104,7 @@ jobs:
           cat mc-net-router-core.exe.sha256
 
       - name: 上传 Windows 原生二进制 Artifact
+        if: steps.check.outputs.exists == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: native-windows-x86_64
@@ -103,32 +119,46 @@ jobs:
   # ==================================================================
   java-forge-build:
     name: Java 17 Forge 测试与打包（Windows x86_64）
-    # Phase 2 之前 mc-mod 尚不存在，此时跳过。
-    if: hashFiles('mc-mod/settings.gradle') != ''
     needs: [rust-core-ci]
     runs-on: windows-latest
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
 
+      - name: 检查 mc-mod 源码是否存在
+        id: check
+        shell: bash
+        run: |
+          if [ -f "mc-mod/settings.gradle" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "mc-mod/settings.gradle 存在，继续执行 Java 构建与测试"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "mc-mod/settings.gradle 不存在，跳过后续步骤"
+          fi
+
       - name: 安装 JDK 17（Temurin）
+        if: steps.check.outputs.exists == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
       - name: 安装并缓存 Gradle 8.10
+        if: steps.check.outputs.exists == 'true'
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10"
 
       - name: 下载 Windows 原生二进制 Artifact
+        if: steps.check.outputs.exists == 'true'
         uses: actions/download-artifact@v4
         with:
           name: native-windows-x86_64
           path: natives-stage
 
       - name: 装配 natives 资源目录
+        if: steps.check.outputs.exists == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -145,6 +175,7 @@ jobs:
           ls -l "${dst}"
 
       - name: 阻断门禁（禁止 net.minecraft.* 与 net.minecraftforge.* 依赖）
+        if: steps.check.outputs.exists == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -159,6 +190,7 @@ jobs:
           echo "静态检查通过：mc-mod/common 未引用 net.minecraft.* 与 net.minecraftforge.*"
 
       - name: Java 17 测试与 Forge Mod 打包
+        if: steps.check.outputs.exists == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -187,6 +219,7 @@ jobs:
           fi
 
       - name: 上传 Forge Mod 打包产物
+        if: steps.check.outputs.exists == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: mc-net-router-forge-windows

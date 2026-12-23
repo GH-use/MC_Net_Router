@@ -15,7 +15,7 @@ use crate::config::{Config, MatchContext, Priority};
 use crate::outbound::{self, OutboundError, OutboundTransport, UdpChannel};
 use crate::protocol::mcnr;
 use crate::protocol::sniffer::TrafficType;
-use crate::qos::{self, P0Guard, P0Tracker, RateLimiter};
+use crate::qos::{self, P0Guard, P0Tracker, QosManager};
 use crate::tag_cache::TagCache;
 
 /// 单条会话计数器。
@@ -148,6 +148,7 @@ pub struct Router {
     stats: Arc<Stats>,
     tags: Arc<TagCache>,
     p0: Arc<P0Tracker>,
+    qos: Arc<QosManager>,
     p3: Arc<Mutex<P3State>>,
     config_path: PathBuf,
     token: [u8; 16],
@@ -159,12 +160,19 @@ impl Router {
         let cooldown = Duration::from_millis(config.qos.p0_cooldown_ms);
         let limit = config.qos.p3_max_concurrent.max(1);
         let transports = build_transports(&config);
+        let p0 = Arc::new(P0Tracker::new(cooldown));
+        let qos = QosManager::new(
+            Arc::clone(&p0),
+            config.qos.p2_limit_kbps_when_p0_active,
+            config.qos.p3_limit_kbps_when_p0_active,
+        );
         Arc::new(Router {
             config: Arc::new(RwLock::new(config)),
             transports: Arc::new(RwLock::new(transports)),
             stats: Arc::new(Stats::default()),
             tags: Arc::new(TagCache::new(Duration::from_secs(5))),
-            p0: Arc::new(P0Tracker::new(cooldown)),
+            p0,
+            qos,
             p3: Arc::new(Mutex::new(P3State {
                 limit,
                 semaphore: Arc::new(Semaphore::new(limit)),
@@ -244,6 +252,11 @@ impl Router {
         }
         let fresh = crate::config::load_or_create(&path);
         let transports = build_transports(&fresh);
+        // 限速参数即时生效：已在转发中的连接会在下一个数据块前读到新值
+        self.qos.update_limits(
+            fresh.qos.p2_limit_kbps_when_p0_active,
+            fresh.qos.p3_limit_kbps_when_p0_active,
+        );
         {
             let mut config = self.config.write().await;
             *config = fresh;
@@ -285,20 +298,6 @@ impl Router {
         } else {
             None
         };
-        let limiter = if self.p0.p0_busy() {
-            let config = self.config.read().await;
-            match plan.priority {
-                Priority::P2 => Some(Arc::new(RateLimiter::new(
-                    config.qos.p2_limit_kbps_when_p0_active,
-                ))),
-                Priority::P3 => Some(Arc::new(RateLimiter::new(
-                    config.qos.p3_limit_kbps_when_p0_active,
-                ))),
-                _ => None,
-            }
-        } else {
-            None
-        };
         if let Some(kind) = plan.traffic_type {
             self.stats.record_traffic(kind.as_str());
         }
@@ -309,7 +308,7 @@ impl Router {
             session,
             permit,
             p0_guard,
-            limiter,
+            qos: Arc::clone(&self.qos),
         }
     }
 }
@@ -321,7 +320,7 @@ pub struct ProxyConnection {
     session: Arc<ConnSession>,
     permit: Option<OwnedSemaphorePermit>,
     p0_guard: Option<P0Guard>,
-    limiter: Option<Arc<RateLimiter>>,
+    qos: Arc<QosManager>,
 }
 
 impl ProxyConnection {
@@ -352,7 +351,8 @@ impl ProxyConnection {
         let _permit = self.permit;
         let _p0_guard = self.p0_guard;
         let session = Arc::clone(&self.session);
-        let limiter = self.limiter.clone();
+        let qos = Arc::clone(&self.qos);
+        let priority = self.plan.priority;
 
         let (mut client_reader, mut client_writer) = client.into_split();
         let (mut upstream_reader, mut upstream_writer) = upstream.into_split();
@@ -370,15 +370,18 @@ impl ProxyConnection {
 
         let up_session = Arc::clone(&session);
         let down_session = Arc::clone(&session);
+        let down_qos = Arc::clone(&qos);
         let client_to_upstream = tokio::spawn(async move {
-            let result = qos::copy_with_limit(client_reader, upstream_writer, None).await;
+            // 上行方向不参与让路限速，仅 P2/P3 的下行带宽需要为 P0 让路
+            let result = qos::copy_with_limit(client_reader, upstream_writer, None, priority).await;
             if let Ok(bytes) = result {
                 up_session.add_up(bytes);
             }
             result
         });
         let upstream_to_client = tokio::spawn(async move {
-            let result = qos::copy_with_limit(upstream_reader, client_writer, limiter).await;
+            let result =
+                qos::copy_with_limit(upstream_reader, client_writer, Some(down_qos), priority).await;
             if let Ok(bytes) = result {
                 down_session.add_down(bytes);
             }

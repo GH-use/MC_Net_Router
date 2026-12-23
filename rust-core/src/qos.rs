@@ -1,14 +1,16 @@
-//! QoS 组件（project-docs 第 4.7 节）：
-//! P0 原子计数与冷却窗口、`TCP_NODELAY` 设置、P2/P3 令牌桶限速流。
+//! QoS 组件（project-docs 第 5.7 节）：
+//! P0 原子计数与冷却窗口、`QosManager` 统一状态、P2/P3 流中动态令牌桶限速。
 
 use std::io;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex as AsyncMutex;
+
+use crate::config::Priority;
 
 /// 单次限速复制使用的分片大小（16 KiB）。
 const COPY_CHUNK: usize = 16 * 1024;
@@ -131,25 +133,74 @@ impl Drop for P0Guard {
     }
 }
 
-/// 为 TCP 连接开启 `TCP_NODELAY`（优先使用 socket2，失败时回退到 tokio 原生接口）。
-pub fn apply_tcp_nodelay(stream: &TcpStream) -> io::Result<()> {
-    let socket = socket2::SockRef::from(stream);
-    match socket.set_nodelay(true) {
-        Ok(()) => Ok(()),
-        Err(_) => stream.set_nodelay(true),
+/// 统一 QoS 管理器：持有 P0 状态与 P2/P3 限速参数，供转发流在每个数据块前实时查询。
+pub struct QosManager {
+    p0: Arc<P0Tracker>,
+    p2_kbps: AtomicU64,
+    p3_kbps: AtomicU64,
+}
+
+impl QosManager {
+    /// 创建管理器并接管 P0 计数器。
+    pub fn new(p0: Arc<P0Tracker>, p2_kbps: u32, p3_kbps: u32) -> Arc<Self> {
+        Arc::new(QosManager {
+            p0,
+            p2_kbps: AtomicU64::new(p2_kbps as u64),
+            p3_kbps: AtomicU64::new(p3_kbps as u64),
+        })
+    }
+
+    /// P0 当前是否活跃（含冷却窗口）。
+    pub fn p0_busy(&self) -> bool {
+        self.p0.p0_busy()
+    }
+
+    /// 暴露底层 P0 计数器（供控制接口读取活跃数）。
+    pub fn p0_tracker(&self) -> &Arc<P0Tracker> {
+        &self.p0
+    }
+
+    /// 配置热重载后刷新 P2/P3 限速值。
+    pub fn update_limits(&self, p2_kbps: u32, p3_kbps: u32) {
+        self.p2_kbps.store(p2_kbps as u64, Ordering::Relaxed);
+        self.p3_kbps.store(p3_kbps as u64, Ordering::Relaxed);
+    }
+
+    /// 按优先级构造令牌桶；P0 / P1 / P4 不参与限速，返回 `None`。
+    pub fn limiter_for(&self, priority: Priority) -> Option<Arc<RateLimiter>> {
+        match priority {
+            Priority::P2 => Some(Arc::new(RateLimiter::new(
+                self.p2_kbps.load(Ordering::Relaxed) as u32,
+            ))),
+            Priority::P3 => Some(Arc::new(RateLimiter::new(
+                self.p3_kbps.load(Ordering::Relaxed) as u32,
+            ))),
+            _ => None,
+        }
     }
 }
 
-/// 带可选限速的单向复制；返回已复制字节数，结束时关闭写半端以传播 EOF。
+/// 为 TCP 连接开启 `TCP_NODELAY`。
+///
+/// 直接调用 tokio 原生接口，避免 `socket2::SockRef` 在 Windows 上的 trait 兼容问题。
+pub fn apply_tcp_nodelay(stream: &TcpStream) -> io::Result<()> {
+    stream.set_nodelay(true)
+}
+
+/// 带流中动态让路的单向复制：
+/// 每搬运一个数据块前实时读取共享 `QosManager::p0_busy()`；P0 活跃（含冷却窗）时按优先级令牌桶限速，
+/// P0 归零并过冷却窗后立刻恢复全速。结束时关闭写半端以传播 EOF。
 pub async fn copy_with_limit<R, W>(
     mut reader: R,
     mut writer: W,
-    limiter: Option<Arc<RateLimiter>>,
+    qos: Option<Arc<QosManager>>,
+    priority: Priority,
 ) -> io::Result<u64>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    let bucket = qos.as_ref().and_then(|manager| manager.limiter_for(priority));
     let mut buf = vec![0u8; COPY_CHUNK];
     let mut total: u64 = 0;
     loop {
@@ -157,8 +208,10 @@ where
         if read == 0 {
             break;
         }
-        if let Some(ref rate) = limiter {
-            rate.acquire(read).await;
+        if let (Some(manager), Some(limiter)) = (qos.as_ref(), bucket.as_ref()) {
+            if manager.p0_busy() {
+                limiter.acquire(read).await;
+            }
         }
         writer.write_all(&buf[..read]).await?;
         writer.flush().await?;
@@ -187,6 +240,17 @@ mod tests {
         assert!(!tracker.p0_busy());
     }
 
+    #[test]
+    fn 限速器只对p2与p3生效() {
+        let p0 = Arc::new(P0Tracker::new(Duration::from_millis(50)));
+        let manager = QosManager::new(Arc::clone(&p0), 128, 64);
+        assert!(manager.limiter_for(Priority::P2).is_some());
+        assert!(manager.limiter_for(Priority::P3).is_some());
+        assert!(manager.limiter_for(Priority::P0).is_none());
+        assert!(manager.limiter_for(Priority::P1).is_none());
+        assert!(manager.limiter_for(Priority::P4).is_none());
+    }
+
     #[tokio::test]
     async fn 令牌桶限速产生可测量延迟() {
         let limiter = RateLimiter::new(64);
@@ -205,8 +269,29 @@ mod tests {
             let _ = client.write_all(&data).await;
         });
         let mut out = Vec::new();
-        let copied = copy_with_limit(server, &mut out, None).await.expect("复制应成功");
+        let copied = copy_with_limit(server, &mut out, None, Priority::P2)
+            .await
+            .expect("复制应成功");
         assert_eq!(copied, payload.len() as u64);
         assert_eq!(out, payload);
+    }
+
+    #[tokio::test]
+    async fn p0空闲时p2复制不限速() {
+        let p0 = Arc::new(P0Tracker::new(Duration::from_millis(50)));
+        let manager = QosManager::new(Arc::clone(&p0), 8, 8);
+        let payload = vec![0x11u8; 64 * 1024];
+        let (mut client, server) = tokio::io::duplex(8 * 1024);
+        let data = payload.clone();
+        tokio::spawn(async move {
+            let _ = client.write_all(&data).await;
+        });
+        let started = Instant::now();
+        let mut out = Vec::new();
+        let copied = copy_with_limit(server, &mut out, Some(manager), Priority::P2)
+            .await
+            .expect("复制应成功");
+        assert_eq!(copied, payload.len() as u64);
+        assert!(started.elapsed() < Duration::from_millis(200));
     }
 }

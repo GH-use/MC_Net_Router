@@ -283,19 +283,36 @@ fn 场景二_握手嗅探分类且首包零丢字节() {
 [[rules]]\nname = \"兜底直连\"\npriority = \"P3\"\noutbound = \"direct\"\n";
     let sidecar = start_sidecar(&base_config(rules));
 
-    for (next_state, expect_name) in [(1u32, "Ping"), (2u32, "Login")] {
-        let handshake = build_mc_handshake("mc.example.com", 25565, next_state);
-        let mut request =
-            build_mcnr_request(&sidecar.token, 0x01, "127.0.0.1", echo.port(), META);
-        request.extend_from_slice(&handshake);
+    // 用例 A：MCNR 帧头与业务首包同包发出（模拟客户端抢跑），应答前即可完成非破坏嗅探
+    let ping = build_mc_handshake("mc.example.com", 25565, 1);
+    let mut request = build_mcnr_request(&sidecar.token, 0x01, "127.0.0.1", echo.port(), META);
+    request.extend_from_slice(&ping);
+    let mut stream = connect_proxy(sidecar.proxy_port);
+    stream.write_all(&request).expect("写出握手指令与首包");
+    assert_eq!(read_mcnr_status(&mut stream), [0x4D, 0x00], "Ping 握手应被接受");
+    let echoed = read_exact_or_panic(&mut stream, ping.len());
+    assert_eq!(echoed, ping, "Ping 首包必须原样透传，零丢字节");
 
-        let mut stream = connect_proxy(sidecar.proxy_port);
-        // 一次性写出「MCNR 帧头 + 首包」，确保伴生内核在应答前即可非破坏嗅探
-        stream.write_all(&request).expect("写出握手与首包");
-        assert_eq!(read_mcnr_status(&mut stream), [0x4D, 0x00], "{expect_name} 握手应被接受");
-        let echoed = read_exact_or_panic(&mut stream, handshake.len());
-        assert_eq!(echoed, handshake, "{expect_name} 首包必须原样透传，零丢字节");
-    }
+    // 用例 B：先收 0x4D 0x00 再发业务首包（协议 5.3 的标准时序），仍须准确归类并原样透传
+    let login = build_mc_handshake("mc.example.com", 25565, 2);
+    let mut stream = connect_proxy(sidecar.proxy_port);
+    stream
+        .write_all(&build_mcnr_request(
+            &sidecar.token,
+            0x01,
+            "127.0.0.1",
+            echo.port(),
+            META,
+        ))
+        .expect("写出 MCNR 帧头");
+    assert_eq!(
+        read_mcnr_status(&mut stream),
+        [0x4D, 0x00],
+        "收到放行应答后应允许客户端发送首包"
+    );
+    stream.write_all(&login).expect("写出 Login 首包");
+    let echoed = read_exact_or_panic(&mut stream, login.len());
+    assert_eq!(echoed, login, "Login 首包必须原样透传，零丢字节");
 
     let stats = api_request(sidecar.api_port, &sidecar.token, "GET", "/stats", "").expect("读取统计失败");
     assert!(
@@ -528,8 +545,8 @@ p3_max_concurrent = 4\np0_cooldown_ms = 300\n\n\
     )
 }
 
-/// 通过 HTTP 代理下载指定字节数，返回耗时。
-fn http_download_elapsed(proxy_port: u16, target: SocketAddr, payload_len: usize) -> Duration {
+/// 通过 HTTP 代理发起 P2 资源包下载（请求头与 512 KiB 载荷一次写出），返回连接。
+fn start_http_download(proxy_port: u16, target: SocketAddr, payload_len: usize) -> StdTcpStream {
     let head = format!(
         "GET http://127.0.0.1:{}/pack.zip HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
         target.port(),
@@ -538,13 +555,18 @@ fn http_download_elapsed(proxy_port: u16, target: SocketAddr, payload_len: usize
     let mut stream = connect_proxy(proxy_port);
     let mut request = head.into_bytes();
     request.extend(std::iter::repeat(0x41u8).take(payload_len));
-
-    let started = Instant::now();
     stream.write_all(&request).expect("写出下载请求");
+    stream
+}
+
+/// 从代理连接读取指定字节数并返回耗时。
+fn read_bytes_elapsed(stream: &mut StdTcpStream, want: usize) -> Duration {
+    let started = Instant::now();
     let mut received = 0usize;
-    let mut buf = vec![0u8; 32 * 1024];
-    while received < payload_len {
-        match stream.read(&mut buf) {
+    let mut buf = vec![0u8; 16 * 1024];
+    while received < want {
+        let cap = (want - received).min(buf.len());
+        match stream.read(&mut buf[..cap]) {
             Ok(0) => break,
             Ok(len) => received += len,
             Err(err) => panic!("读取下载数据失败：{err}"),
@@ -558,31 +580,44 @@ fn 场景四_p0活跃时p2限速生效且冷却后解除() {
     let echo = spawn_echo_server();
     let sidecar = start_sidecar(&p2_config());
 
-    // 保持一条 P0 连接（携带 Login 握手以便被识别为 mc_game_play）
+    // 建立 P0 连接：MCNR 帧头 → 收到 0x4D 0x00 → 发送 Login 握手完成 P0 归类
     let handshake = build_mc_handshake("mc.example.com", 25565, 2);
     let mut p0_stream = connect_proxy(sidecar.proxy_port);
-    let mut p0_request =
-        build_mcnr_request(&sidecar.token, 0x01, "127.0.0.1", echo.port(), META);
-    p0_request.extend_from_slice(&handshake);
-    p0_stream.write_all(&p0_request).expect("写出 P0 连接请求");
-    assert_eq!(read_mcnr_status(&mut p0_stream), [0x4D, 0x00], "P0 连接应建立成功");
-    let _ = read_exact_or_panic(&mut p0_stream, handshake.len());
+    p0_stream
+        .write_all(&build_mcnr_request(
+            &sidecar.token,
+            0x01,
+            "127.0.0.1",
+            echo.port(),
+            META,
+        ))
+        .expect("写出 P0 帧头");
+    assert_eq!(read_mcnr_status(&mut p0_stream), [0x4D, 0x00], "P0 连接应放行");
+    p0_stream.write_all(&handshake).expect("写出 Login 握手");
+    let echoed_handshake = read_exact_or_panic(&mut p0_stream, handshake.len());
+    assert_eq!(echoed_handshake, handshake, "P0 握手必须原样到达回显服务器");
 
-    // P0 活跃：P2 下载应被限速（128 KB/s，128 KiB 至少约 1s）
-    let limited = http_download_elapsed(sidecar.proxy_port, echo, 128 * 1024);
+    // P0 活跃期间建立 P2 资源包下载连接（总计 512 KiB）
+    let total = 512 * 1024;
+    let mut download = start_http_download(sidecar.proxy_port, echo, total);
+
+    // 阶段一：P0 活跃，P2 以 128 KB/s 实时让路，读取 64 KiB 至少约 0.5s
+    let limited = read_bytes_elapsed(&mut download, 64 * 1024);
     assert!(
-        limited >= Duration::from_millis(700),
-        "P0 活跃时 P2 下载应被限速，实际耗时 {limited:?}"
+        limited >= Duration::from_millis(300),
+        "P0 活跃时 P2 流应被实时限速，实际耗时 {limited:?}"
     );
 
-    // 断开 P0 并等待冷却窗口结束
+    // 断开 P0 并越过冷却窗口（p0_cooldown_ms = 300ms）
     drop(p0_stream);
     std::thread::sleep(Duration::from_millis(600));
 
-    let unlimited = http_download_elapsed(sidecar.proxy_port, echo, 128 * 1024);
+    // 阶段二：同一连接剩余 448 KiB 应立刻恢复满速
+    let remaining = total - 64 * 1024;
+    let unlimited = read_bytes_elapsed(&mut download, remaining);
     assert!(
-        unlimited < Duration::from_millis(700),
-        "冷却窗口结束后应恢复满速，实际耗时 {unlimited:?}"
+        unlimited < Duration::from_millis(800),
+        "冷却窗口结束后同一连接应恢复满速，实际耗时 {unlimited:?}"
     );
 }
 

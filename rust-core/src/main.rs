@@ -25,6 +25,9 @@ use crate::protocol::mcnr::{self, McnrStatus, MODE_UDP};
 use crate::protocol::sniffer;
 use crate::router::Router;
 
+/// MCNR 首包嗅探超时（协议第 5.3 节约定默认 150ms）。
+const SNIFF_TIMEOUT: Duration = Duration::from_millis(150);
+
 #[tokio::main]
 async fn main() {
     init_logging();
@@ -206,7 +209,6 @@ async fn handle_mcnr(
         return Ok(());
     }
 
-    let sniff = sniff_available(&stream).await;
     let tag = router.tags().take(&request.host, request.port);
     let mod_id = if !request.meta.mod_id.is_empty() {
         request.meta.mod_id.clone()
@@ -217,22 +219,25 @@ async fn handle_mcnr(
         }
     };
     let protocol_name = if request.mode == MODE_UDP { "udp" } else { "tcp" };
-    let plan = router
+
+    // 第一阶段（回 0x4D 0x00 之前）：仅按已知的 host / mod / protocol 预检明确 reject 规则
+    let pre_plan = router
         .decide(&MatchContext {
             host: Some(request.host.as_str()),
             mod_id: mod_id.as_str(),
-            traffic_type: sniff.traffic_type.map(|kind| kind.as_str()),
+            traffic_type: None,
             protocol: protocol_name,
         })
         .await;
-    if plan.is_reject() {
-        tracing::warn!("命中拒绝规则，阻断 {}:{}（对端 {peer}）", request.host, request.port);
+    if pre_plan.is_reject() {
+        tracing::warn!("预检命中拒绝规则，阻断 {}:{}（对端 {peer}）", request.host, request.port);
         let _ = stream.write_all(&McnrStatus::RejectedByRule.frame()).await;
         return Ok(());
     }
 
-    let connection = router.begin(plan).await;
     if request.is_udp() {
+        // UDP 帧流模式无首包嗅探语义，直接建立通道
+        let connection = router.begin(pre_plan).await;
         let channel = match connection.open_udp(&request.host, request.port).await {
             Ok(value) => value,
             Err(err) => {
@@ -243,29 +248,42 @@ async fn handle_mcnr(
         };
         stream.write_all(&McnrStatus::Ok.frame()).await?;
         stream.flush().await?;
-        connection.pump_udp(stream, channel).await
-    } else {
-        let upstream = match connection.connect_tcp(&request.host, request.port).await {
-            Ok(value) => value,
-            Err(err) => {
-                tracing::warn!("TCP 出站建立失败 {}:{}：{err}", request.host, request.port);
-                let _ = stream.write_all(&McnrStatus::UpstreamUnreachable.frame()).await;
-                return Ok(());
-            }
-        };
-        stream.write_all(&McnrStatus::Ok.frame()).await?;
-        stream.flush().await?;
-        connection
-            .pump(stream, upstream, Vec::new(), Vec::new())
-            .await
+        return connection.pump_udp(stream, channel).await;
     }
-}
 
-/// 即刻可得的首包嗅探（不等待、不消费）；无数据时返回空结论以避免人为延迟。
-async fn sniff_available(stream: &TcpStream) -> sniffer::SniffResult {
-    let mut buf = vec![0u8; 4096];
-    match stream.peek(&mut buf).await {
-        Ok(read) if read >= 2 => sniffer::sniff_bytes(&buf[..read]),
-        _ => sniffer::SniffResult::default(),
+    // 第二阶段（TCP）：先回复 0x4D 0x00 放行客户端缓存的业务首包，再做带 150ms 超时的非破坏嗅探
+    stream.write_all(&McnrStatus::Ok.frame()).await?;
+    stream.flush().await?;
+
+    let sniff = sniffer::sniff_stream(&stream, 4096, SNIFF_TIMEOUT).await;
+    let final_plan = router
+        .decide(&MatchContext {
+            host: Some(request.host.as_str()),
+            mod_id: mod_id.as_str(),
+            traffic_type: sniff.traffic_type.map(|kind| kind.as_str()),
+            protocol: "tcp",
+        })
+        .await;
+    if final_plan.is_reject() {
+        tracing::warn!(
+            "二次决策命中拒绝规则，断开 {}:{}（对端 {peer}）",
+            request.host,
+            request.port
+        );
+        return Ok(());
     }
+
+    let connection = router.begin(final_plan).await;
+    let upstream = match connection.connect_tcp(&request.host, request.port).await {
+        Ok(value) => value,
+        Err(err) => {
+            tracing::warn!("TCP 出站建立失败 {}:{}：{err}", request.host, request.port);
+            // 已回复 0x00，无法再改状态码，直接断开 TCP 由客户端按 Fail-Open 处理
+            return Ok(());
+        }
+    };
+    // 嗅探仅使用 peek，首包字节仍留在套接字缓冲中，由转发循环原样送达上游
+    connection
+        .pump(stream, upstream, Vec::new(), Vec::new())
+        .await
 }
