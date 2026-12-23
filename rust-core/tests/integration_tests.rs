@@ -1,0 +1,690 @@
+//! Phase 1 端到端集成测试：全部使用 `127.0.0.1:0` 动态端口与本地 Mock 服务，零外网依赖。
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener as StdTcpListener, TcpStream as StdTcpStream, UdpSocket};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+const META: &str = "{\"mod\":\"minecraft\",\"layer\":\"netty_tcp\",\"hint\":\"unknown\"}";
+
+static CONFIG_COUNTER: AtomicU32 = AtomicU32::new(0);
+
+// ---------------------------------------------------------------------------
+// 通用工具
+// ---------------------------------------------------------------------------
+
+fn base_config(extra_rules: &str) -> String {
+    format!(
+        "[general]\nfail_open = true\nlog_level = \"warn\"\n\n\
+[qos]\np2_limit_kbps_when_p0_active = 2048\np3_limit_kbps_when_p0_active = 512\n\
+p3_max_concurrent = 4\np0_cooldown_ms = 200\n\n\
+[outbounds.direct]\ntype = \"direct\"\n\n{extra_rules}"
+    )
+}
+
+fn temp_dir() -> PathBuf {
+    let unique = CONFIG_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("mcnr-it-{}-{}", std::process::id(), unique));
+    std::fs::create_dir_all(&dir).expect("创建临时配置目录失败");
+    dir
+}
+
+struct Sidecar {
+    child: Child,
+    proxy_port: u16,
+    api_port: u16,
+    token: String,
+}
+
+impl Drop for Sidecar {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn start_sidecar(config_body: &str) -> Sidecar {
+    let dir = temp_dir();
+    let config_path = dir.join("mc-net-router.toml");
+    std::fs::write(&config_path, config_body).expect("写入测试配置失败");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mc-net-router-core"))
+        .env("MCNR_TOKEN", TOKEN)
+        .env("MCNR_CONFIG", &config_path)
+        .env("MCNR_LOG_LEVEL", "warn")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("启动伴生内核失败");
+
+    let stdout = child.stdout.take().expect("子进程缺少 stdout");
+    let line = read_handshake(stdout).expect("未在超时内收到 stdout 握手行");
+    let proxy_port = json_field(&line, "proxy_port").expect("握手行缺少 proxy_port");
+    let api_port = json_field(&line, "api_port").expect("握手行缺少 api_port");
+    Sidecar {
+        child,
+        proxy_port,
+        api_port,
+        token: TOKEN.to_string(),
+    }
+}
+
+/// 在独立线程读取首行握手，随后持续读空管道以免子进程写 stdout 失败。
+fn read_handshake(stdout: std::process::ChildStdout) -> Option<String> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        let first = reader.read_line(&mut line).map(|_| line.clone());
+        let _ = tx.send(first);
+        let mut sink = String::new();
+        loop {
+            sink.clear();
+            match reader.read_line(&mut sink) {
+                Ok(0) => break,
+                Ok(_) => continue,
+                Err(_) => break,
+            }
+        }
+    });
+    match rx.recv_timeout(Duration::from_secs(15)) {
+        Ok(Ok(line)) if !line.trim().is_empty() => Some(line),
+        _ => None,
+    }
+}
+
+fn json_field(line: &str, key: &str) -> Option<u16> {
+    let pattern = format!("\"{key}\":");
+    let start = line.find(&pattern)? + pattern.len();
+    let rest = &line[start..];
+    let end = rest
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(rest.len());
+    rest[..end].parse::<u16>().ok()
+}
+
+fn api_request(port: u16, token: &str, method: &str, path: &str, body: &str) -> Option<String> {
+    let mut stream = StdTcpStream::connect(("127.0.0.1", port)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-MCNR-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).ok()?;
+    Some(response)
+}
+
+fn hex_to_16(text: &str) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    for index in 0..16 {
+        out[index] = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).expect("十六进制非法");
+    }
+    out
+}
+
+fn build_mcnr_request(token: &str, mode: u8, host: &str, port: u16, meta: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&[0x4D, 0x43, 0x01, mode]);
+    out.extend_from_slice(&hex_to_16(token));
+    let host_bytes = host.as_bytes();
+    out.push(0x03);
+    out.push(host_bytes.len() as u8);
+    out.extend_from_slice(host_bytes);
+    out.extend_from_slice(&port.to_be_bytes());
+    let meta_bytes = meta.as_bytes();
+    out.extend_from_slice(&(meta_bytes.len() as u16).to_be_bytes());
+    out.extend_from_slice(meta_bytes);
+    out
+}
+
+fn push_varint(mut value: u32, out: &mut Vec<u8>) {
+    loop {
+        let mut byte = (value & 0x7F) as u8;
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if value == 0 {
+            break;
+        }
+    }
+}
+
+/// 构造真实的 Minecraft Handshake 包（next_state = 1 为 Ping，2 为 Login）。
+fn build_mc_handshake(host: &str, port: u16, next_state: u32) -> Vec<u8> {
+    let mut body = Vec::new();
+    push_varint(0x00, &mut body);
+    push_varint(763, &mut body);
+    push_varint(host.as_bytes().len() as u32, &mut body);
+    body.extend_from_slice(host.as_bytes());
+    body.extend_from_slice(&port.to_be_bytes());
+    push_varint(next_state, &mut body);
+
+    let mut packet = Vec::new();
+    push_varint(body.len() as u32, &mut packet);
+    packet.extend_from_slice(&body);
+    packet
+}
+
+fn connect_proxy(port: u16) -> StdTcpStream {
+    let stream = StdTcpStream::connect(("127.0.0.1", port)).expect("连接本地代理失败");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("设置读超时失败");
+    stream
+        .set_write_timeout(Some(Duration::from_secs(10)))
+        .expect("设置写超时失败");
+    stream.set_nodelay(true).expect("设置 TCP_NODELAY 失败");
+    stream
+}
+
+fn read_exact_or_panic(stream: &mut StdTcpStream, len: usize) -> Vec<u8> {
+    let mut buf = vec![0u8; len];
+    stream.read_exact(&mut buf).expect("读取期望字节失败");
+    buf
+}
+
+fn read_mcnr_status(stream: &mut StdTcpStream) -> [u8; 2] {
+    let buf = read_exact_or_panic(stream, 2);
+    [buf[0], buf[1]]
+}
+
+fn spawn_echo_server() -> SocketAddr {
+    let listener = StdTcpListener::bind(("127.0.0.1", 0)).expect("绑定回显服务失败");
+    let addr = listener.local_addr().expect("读取回显地址失败");
+    std::thread::spawn(move || {
+        for incoming in listener.incoming() {
+            let mut stream = match incoming {
+                Ok(stream) => stream,
+                Err(_) => break,
+            };
+            std::thread::spawn(move || {
+                let mut buf = vec![0u8; 16 * 1024];
+                loop {
+                    match stream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(len) => {
+                            if stream.write_all(&buf[..len]).is_err() {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+        }
+    });
+    addr
+}
+
+// ---------------------------------------------------------------------------
+// 场景 1：MCNR 鉴权成功 / 失败 / 规则拦截 与 TCP 回显
+// ---------------------------------------------------------------------------
+
+#[test]
+fn 场景一_mcnr鉴权与规则拦截及tcp回显() {
+    let echo = spawn_echo_server();
+    let rules = "[[rules]]\nname = \"阻断目标\"\ndomains = [\"blocked.invalid\"]\npriority = \"P4\"\noutbound = \"reject\"\n\n\
+[[rules]]\nname = \"兜底直连\"\npriority = \"P3\"\noutbound = \"direct\"\n";
+    let sidecar = start_sidecar(&base_config(rules));
+
+    // 1) 错误令牌 → 0x4D 0x01
+    let mut stream = connect_proxy(sidecar.proxy_port);
+    let bad_token = "ffffffffffffffffffffffffffffffff";
+    stream
+        .write_all(&build_mcnr_request(bad_token, 0x01, "127.0.0.1", echo.port(), META))
+        .expect("写出鉴权失败请求");
+    assert_eq!(read_mcnr_status(&mut stream), [0x4D, 0x01], "错误令牌必须返回 AUTH_FAILED");
+
+    // 2) 正确令牌 → 0x4D 0x00 并完成回显
+    let mut stream = connect_proxy(sidecar.proxy_port);
+    stream
+        .write_all(&build_mcnr_request(&sidecar.token, 0x01, "127.0.0.1", echo.port(), META))
+        .expect("写出正常请求");
+    assert_eq!(read_mcnr_status(&mut stream), [0x4D, 0x00], "合法令牌必须返回 OK");
+    stream.write_all(b"mcnr-echo").expect("写出回显数据");
+    assert_eq!(read_exact_or_panic(&mut stream, 9), b"mcnr-echo".to_vec(), "回显数据必须一致");
+
+    // 3) 命中拒绝规则 → 0x4D 0x02
+    let mut stream = connect_proxy(sidecar.proxy_port);
+    stream
+        .write_all(&build_mcnr_request(
+            &sidecar.token,
+            0x01,
+            "blocked.invalid",
+            80,
+            META,
+        ))
+        .expect("写出阻断请求");
+    assert_eq!(
+        read_mcnr_status(&mut stream),
+        [0x4D, 0x02],
+        "命中拒绝规则必须返回 REJECTED_BY_RULE"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 场景 2：MC 握手嗅探分类（Ping / Login）且首包零丢字节
+// ---------------------------------------------------------------------------
+
+#[test]
+fn 场景二_握手嗅探分类且首包零丢字节() {
+    let echo = spawn_echo_server();
+    let rules = "[[rules]]\nname = \"列表Ping\"\ntraffic_types = [\"mc_status_ping\"]\npriority = \"P1\"\noutbound = \"direct\"\n\n\
+[[rules]]\nname = \"游戏主连接\"\ntraffic_types = [\"mc_game_play\"]\npriority = \"P0\"\noutbound = \"direct\"\n\n\
+[[rules]]\nname = \"兜底直连\"\npriority = \"P3\"\noutbound = \"direct\"\n";
+    let sidecar = start_sidecar(&base_config(rules));
+
+    for (next_state, expect_name) in [(1u32, "Ping"), (2u32, "Login")] {
+        let handshake = build_mc_handshake("mc.example.com", 25565, next_state);
+        let mut request =
+            build_mcnr_request(&sidecar.token, 0x01, "127.0.0.1", echo.port(), META);
+        request.extend_from_slice(&handshake);
+
+        let mut stream = connect_proxy(sidecar.proxy_port);
+        // 一次性写出「MCNR 帧头 + 首包」，确保伴生内核在应答前即可非破坏嗅探
+        stream.write_all(&request).expect("写出握手与首包");
+        assert_eq!(read_mcnr_status(&mut stream), [0x4D, 0x00], "{expect_name} 握手应被接受");
+        let echoed = read_exact_or_panic(&mut stream, handshake.len());
+        assert_eq!(echoed, handshake, "{expect_name} 首包必须原样透传，零丢字节");
+    }
+
+    let stats = api_request(sidecar.api_port, &sidecar.token, "GET", "/stats", "").expect("读取统计失败");
+    assert!(
+        stats.contains("\"mc_status_ping\":1"),
+        "统计应记录 1 次 mc_status_ping，实际响应：{stats}"
+    );
+    assert!(
+        stats.contains("\"mc_game_play\":1"),
+        "统计应记录 1 次 mc_game_play，实际响应：{stats}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 场景 3：内存 Mock 上游 SOCKS5（TCP 透传 / UDP ASSOCIATE / 0x07 降级 UoT）
+// ---------------------------------------------------------------------------
+
+fn read_mock_addr(stream: &mut StdTcpStream, atyp: u8) -> std::io::Result<(String, u16)> {
+    let host = match atyp {
+        0x01 => {
+            let mut buf = [0u8; 4];
+            stream.read_exact(&mut buf)?;
+            std::net::Ipv4Addr::from(buf).to_string()
+        }
+        0x04 => {
+            let mut buf = [0u8; 16];
+            stream.read_exact(&mut buf)?;
+            std::net::Ipv6Addr::from(buf).to_string()
+        }
+        0x03 => {
+            let mut len_buf = [0u8; 1];
+            stream.read_exact(&mut len_buf)?;
+            let mut buf = vec![0u8; len_buf[0] as usize];
+            stream.read_exact(&mut buf)?;
+            String::from_utf8_lossy(&buf).to_string()
+        }
+        other => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("地址类型非法 0x{other:02X}"),
+            ))
+        }
+    };
+    let mut port_buf = [0u8; 2];
+    stream.read_exact(&mut port_buf)?;
+    Ok((host, u16::from_be_bytes(port_buf)))
+}
+
+fn handle_mock_connection(
+    stream: &mut StdTcpStream,
+    udp_echo: bool,
+    magic_host: &str,
+) -> std::io::Result<()> {
+    let mut head = [0u8; 2];
+    stream.read_exact(&mut head)?;
+    let mut methods = vec![0u8; head[1] as usize];
+    stream.read_exact(&mut methods)?;
+    stream.write_all(&[0x05, 0x00])?;
+
+    let mut request = [0u8; 4];
+    stream.read_exact(&mut request)?;
+    let command = request[1];
+    let (host, _port) = read_mock_addr(stream, request[3])?;
+
+    match command {
+        0x01 => {
+            stream.write_all(&[0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0])?;
+            if host == magic_host {
+                // UoT：读取隧道握手头后按帧回显
+                let mut tag = [0u8; 2];
+                stream.read_exact(&mut tag)?;
+                let _ = read_mock_addr(stream, tag[1])?;
+                loop {
+                    let mut len_buf = [0u8; 2];
+                    if stream.read_exact(&mut len_buf).is_err() {
+                        break;
+                    }
+                    let len = u16::from_be_bytes(len_buf) as usize;
+                    let mut payload = vec![0u8; len];
+                    stream.read_exact(&mut payload)?;
+                    stream.write_all(&len_buf)?;
+                    stream.write_all(&payload)?;
+                }
+            } else {
+                let mut buf = vec![0u8; 8192];
+                loop {
+                    match stream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(len) => {
+                            if stream.write_all(&buf[..len]).is_err() {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+        }
+        0x03 => {
+            if udp_echo {
+                let relay = UdpSocket::bind(("127.0.0.1", 0))?;
+                relay.set_read_timeout(Some(Duration::from_millis(100)))?;
+                let relay_port = relay.local_addr()?.port();
+                let mut reply = vec![0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1];
+                reply.extend_from_slice(&relay_port.to_be_bytes());
+                stream.write_all(&reply)?;
+                std::thread::spawn(move || {
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    let mut buf = vec![0u8; 70_000];
+                    while Instant::now() < deadline {
+                        match relay.recv_from(&mut buf) {
+                            Ok((len, source)) => {
+                                let _ = relay.send_to(&buf[..len], source);
+                            }
+                            Err(ref err)
+                                if err.kind() == std::io::ErrorKind::WouldBlock
+                                    || err.kind() == std::io::ErrorKind::TimedOut => {}
+                            Err(_) => break,
+                        }
+                    }
+                });
+                let mut sink = [0u8; 64];
+                let _ = stream.read(&mut sink);
+            } else {
+                stream.write_all(&[0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0])?;
+            }
+        }
+        _ => {
+            stream.write_all(&[0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0])?;
+        }
+    }
+    Ok(())
+}
+
+fn spawn_mock_socks5(udp_echo: bool, magic_host: String) -> SocketAddr {
+    let listener = StdTcpListener::bind(("127.0.0.1", 0)).expect("绑定 Mock SOCKS5 失败");
+    let addr = listener.local_addr().expect("读取 Mock SOCKS5 地址失败");
+    std::thread::spawn(move || {
+        for incoming in listener.incoming() {
+            let mut stream = match incoming {
+                Ok(stream) => stream,
+                Err(_) => break,
+            };
+            let magic = magic_host.clone();
+            std::thread::spawn(move || {
+                let _ = handle_mock_connection(&mut stream, udp_echo, &magic);
+            });
+        }
+    });
+    addr
+}
+
+fn socks5_outbound_config(mock: SocketAddr, udp_mode: &str) -> String {
+    format!(
+        "[[rules]]\nname = \"全部走上游\"\npriority = \"P3\"\noutbound = \"upstream\"\n\n\
+[outbounds.upstream]\ntype = \"socks5\"\naddress = \"{}\"\nudp_mode = \"{}\"\nuot_magic_host = \"sp.v2.udp-over-tcp.arpa\"\n",
+        mock, udp_mode
+    )
+}
+
+fn mcnr_udp_roundtrip(sidecar: &Sidecar, target_host: &str, target_port: u16, payload: &[u8]) {
+    let mut stream = connect_proxy(sidecar.proxy_port);
+    stream
+        .write_all(&build_mcnr_request(
+            &sidecar.token,
+            0x02,
+            target_host,
+            target_port,
+            META,
+        ))
+        .expect("写出 UDP 模式请求");
+    assert_eq!(read_mcnr_status(&mut stream), [0x4D, 0x00], "UDP 通道应建立成功");
+
+    let mut frame = Vec::new();
+    frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    frame.extend_from_slice(payload);
+    stream.write_all(&frame).expect("写出 UDP 帧");
+
+    let header = read_exact_or_panic(&mut stream, 2);
+    let len = u16::from_be_bytes([header[0], header[1]]) as usize;
+    let echoed = read_exact_or_panic(&mut stream, len);
+    assert_eq!(echoed, payload.to_vec(), "UDP 载荷必须原样回显");
+}
+
+#[test]
+fn 场景三_上游socks5透传与udp隧道降级() {
+    let echo = spawn_echo_server();
+    let magic = "sp.v2.udp-over-tcp.arpa".to_string();
+
+    // 3a) TCP 透传
+    let mock_tcp = spawn_mock_socks5(false, magic.clone());
+    let sidecar = start_sidecar(&base_config(&socks5_outbound_config(mock_tcp, "auto")));
+    let mut stream = connect_proxy(sidecar.proxy_port);
+    stream
+        .write_all(&build_mcnr_request(&sidecar.token, 0x01, "127.0.0.1", echo.port(), META))
+        .expect("写出 SOCKS5 透传请求");
+    assert_eq!(read_mcnr_status(&mut stream), [0x4D, 0x00], "上游 SOCKS5 CONNECT 应成功");
+    stream.write_all(b"socks-passthrough").expect("写出透传数据");
+    assert_eq!(
+        read_exact_or_panic(&mut stream, 17),
+        b"socks-passthrough".to_vec(),
+        "上游 SOCKS5 TCP 必须原样透传"
+    );
+    drop(sidecar);
+
+    // 3b) UDP ASSOCIATE 原生中继
+    let mock_udp = spawn_mock_socks5(true, magic.clone());
+    let sidecar = start_sidecar(&base_config(&socks5_outbound_config(mock_udp, "native")));
+    mcnr_udp_roundtrip(&sidecar, "udp.example.com", 2456, b"voice-frame-native");
+    drop(sidecar);
+
+    // 3c) 上游返回 0x07 时自动降级 UoT
+    let mock_reject = spawn_mock_socks5(false, magic);
+    let sidecar = start_sidecar(&base_config(&socks5_outbound_config(mock_reject, "auto")));
+    mcnr_udp_roundtrip(&sidecar, "udp.example.com", 2456, b"voice-frame-uot");
+}
+
+// ---------------------------------------------------------------------------
+// 场景 4：P0 活跃时 P2 限速生效，冷却期后解除
+// ---------------------------------------------------------------------------
+
+fn p2_config() -> String {
+    format!(
+        "[general]\nfail_open = true\nlog_level = \"warn\"\n\n\
+[qos]\np2_limit_kbps_when_p0_active = 128\np3_limit_kbps_when_p0_active = 512\n\
+p3_max_concurrent = 4\np0_cooldown_ms = 300\n\n\
+[outbounds.direct]\ntype = \"direct\"\n\n\
+[[rules]]\nname = \"资源下载\"\ntraffic_types = [\"asset_download\"]\npriority = \"P2\"\noutbound = \"direct\"\n\n\
+[[rules]]\nname = \"游戏主连接\"\ntraffic_types = [\"mc_game_play\"]\npriority = \"P0\"\noutbound = \"direct\"\n\n\
+[[rules]]\nname = \"兜底直连\"\npriority = \"P3\"\noutbound = \"direct\"\n"
+    )
+}
+
+/// 通过 HTTP 代理下载指定字节数，返回耗时。
+fn http_download_elapsed(proxy_port: u16, target: SocketAddr, payload_len: usize) -> Duration {
+    let head = format!(
+        "GET http://127.0.0.1:{}/pack.zip HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+        target.port(),
+        target.port()
+    );
+    let mut stream = connect_proxy(proxy_port);
+    let mut request = head.into_bytes();
+    request.extend(std::iter::repeat(0x41u8).take(payload_len));
+
+    let started = Instant::now();
+    stream.write_all(&request).expect("写出下载请求");
+    let mut received = 0usize;
+    let mut buf = vec![0u8; 32 * 1024];
+    while received < payload_len {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(len) => received += len,
+            Err(err) => panic!("读取下载数据失败：{err}"),
+        }
+    }
+    started.elapsed()
+}
+
+#[test]
+fn 场景四_p0活跃时p2限速生效且冷却后解除() {
+    let echo = spawn_echo_server();
+    let sidecar = start_sidecar(&p2_config());
+
+    // 保持一条 P0 连接（携带 Login 握手以便被识别为 mc_game_play）
+    let handshake = build_mc_handshake("mc.example.com", 25565, 2);
+    let mut p0_stream = connect_proxy(sidecar.proxy_port);
+    let mut p0_request =
+        build_mcnr_request(&sidecar.token, 0x01, "127.0.0.1", echo.port(), META);
+    p0_request.extend_from_slice(&handshake);
+    p0_stream.write_all(&p0_request).expect("写出 P0 连接请求");
+    assert_eq!(read_mcnr_status(&mut p0_stream), [0x4D, 0x00], "P0 连接应建立成功");
+    let _ = read_exact_or_panic(&mut p0_stream, handshake.len());
+
+    // P0 活跃：P2 下载应被限速（128 KB/s，128 KiB 至少约 1s）
+    let limited = http_download_elapsed(sidecar.proxy_port, echo, 128 * 1024);
+    assert!(
+        limited >= Duration::from_millis(700),
+        "P0 活跃时 P2 下载应被限速，实际耗时 {limited:?}"
+    );
+
+    // 断开 P0 并等待冷却窗口结束
+    drop(p0_stream);
+    std::thread::sleep(Duration::from_millis(600));
+
+    let unlimited = http_download_elapsed(sidecar.proxy_port, echo, 128 * 1024);
+    assert!(
+        unlimited < Duration::from_millis(700),
+        "冷却窗口结束后应恢复满速，实际耗时 {unlimited:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 场景 5：同一 proxy_port 同时接入 MCNR / SOCKS5 / HTTP CONNECT
+// ---------------------------------------------------------------------------
+
+#[test]
+fn 场景五_单端口三协议并行转发() {
+    let echo = spawn_echo_server();
+    let rules = "[[rules]]\nname = \"兜底直连\"\npriority = \"P3\"\noutbound = \"direct\"\n";
+    let sidecar = start_sidecar(&base_config(rules));
+
+    // 5a) MCNR
+    let mut mcnr = connect_proxy(sidecar.proxy_port);
+    mcnr.write_all(&build_mcnr_request(
+        &sidecar.token,
+        0x01,
+        "127.0.0.1",
+        echo.port(),
+        META,
+    ))
+    .expect("写出 MCNR 请求");
+    assert_eq!(read_mcnr_status(&mut mcnr), [0x4D, 0x00]);
+    mcnr.write_all(b"proto-mcnr").expect("写出 MCNR 数据");
+    assert_eq!(read_exact_or_panic(&mut mcnr, 10), b"proto-mcnr".to_vec());
+
+    // 5b) SOCKS5
+    let mut socks = connect_proxy(sidecar.proxy_port);
+    socks.write_all(&[0x05, 0x01, 0x00]).expect("写出 SOCKS5 问候");
+    assert_eq!(read_exact_or_panic(&mut socks, 2), vec![0x05, 0x00]);
+    let mut connect_request = vec![0x05, 0x01, 0x00, 0x01, 127, 0, 0, 1];
+    connect_request.extend_from_slice(&echo.port().to_be_bytes());
+    socks.write_all(&connect_request).expect("写出 SOCKS5 CONNECT");
+    let socks_reply = read_exact_or_panic(&mut socks, 10);
+    assert_eq!(socks_reply[1], 0x00, "SOCKS5 CONNECT 应成功");
+    socks.write_all(b"proto-socks5").expect("写出 SOCKS5 数据");
+    assert_eq!(read_exact_or_panic(&mut socks, 12), b"proto-socks5".to_vec());
+
+    // 5c) HTTP CONNECT
+    let mut http = connect_proxy(sidecar.proxy_port);
+    let connect_head = format!(
+        "CONNECT 127.0.0.1:{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+        echo.port(),
+        echo.port()
+    );
+    http.write_all(connect_head.as_bytes()).expect("写出 HTTP CONNECT");
+    let mut head_buf = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head_buf.ends_with(b"\r\n\r\n") {
+        http.read_exact(&mut byte).expect("读取 HTTP 应答头失败");
+        head_buf.push(byte[0]);
+        assert!(head_buf.len() < 4096, "HTTP 应答头超长");
+    }
+    let head_text = String::from_utf8_lossy(&head_buf).to_string();
+    assert!(head_text.contains("200"), "HTTP CONNECT 应返回 200，实际：{head_text}");
+    http.write_all(b"proto-http").expect("写出 HTTP 数据");
+    assert_eq!(read_exact_or_panic(&mut http, 10), b"proto-http".to_vec());
+}
+
+// ---------------------------------------------------------------------------
+// 场景 6：真实子进程关闭 stdin 后 1000ms 内自动退出
+// ---------------------------------------------------------------------------
+
+#[test]
+fn 场景六_关闭stdin后自动退出() {
+    let dir = temp_dir();
+    let config_path = dir.join("mc-net-router.toml");
+    std::fs::write(&config_path, base_config("")).expect("写入退出测试配置失败");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mc-net-router-core"))
+        .env("MCNR_TOKEN", TOKEN)
+        .env("MCNR_CONFIG", &config_path)
+        .env("MCNR_LOG_LEVEL", "warn")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("启动退出测试子进程失败");
+
+    let stdout = child.stdout.take().expect("子进程缺少 stdout");
+    read_handshake(stdout).expect("未收到 stdout 握手行");
+
+    drop(child.stdin.take());
+    let started = Instant::now();
+    let mut exited = None;
+    while started.elapsed() < Duration::from_millis(1000) {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                exited = Some(status);
+                break;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(err) => panic!("查询子进程状态失败：{err}"),
+        }
+    }
+    if exited.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    assert!(
+        exited.is_some(),
+        "关闭 stdin 后子进程必须在 1000ms 内退出"
+    );
+}

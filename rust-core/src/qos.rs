@@ -1,0 +1,212 @@
+//! QoS 组件（project-docs 第 4.7 节）：
+//! P0 原子计数与冷却窗口、`TCP_NODELAY` 设置、P2/P3 令牌桶限速流。
+
+use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::sync::Mutex as AsyncMutex;
+
+/// 单次限速复制使用的分片大小（16 KiB）。
+const COPY_CHUNK: usize = 16 * 1024;
+
+struct BucketState {
+    tokens: f64,
+    last: Instant,
+}
+
+/// 异步令牌桶限速器：按字节速率平滑放行。
+pub struct RateLimiter {
+    rate_bytes_per_sec: f64,
+    capacity: f64,
+    state: AsyncMutex<BucketState>,
+}
+
+impl RateLimiter {
+    /// 以 KB/s 创建限速器；`kbps` 为 0 时按 1 KB/s 处理，避免除零。
+    pub fn new(kbps: u32) -> Self {
+        let rate = (kbps.max(1) as f64) * 1024.0;
+        RateLimiter {
+            rate_bytes_per_sec: rate,
+            capacity: (rate / 8.0).max(COPY_CHUNK as f64),
+            state: AsyncMutex::new(BucketState {
+                tokens: 0.0,
+                last: Instant::now(),
+            }),
+        }
+    }
+
+    /// 申请 `bytes` 个字节的发送许可，不足时按速率休眠等待。
+    pub async fn acquire(&self, bytes: usize) {
+        let need = bytes.max(1) as f64;
+        loop {
+            let wait_seconds = {
+                let mut state = self.state.lock().await;
+                let now = Instant::now();
+                let elapsed = now.duration_since(state.last).as_secs_f64();
+                state.last = now;
+                state.tokens = (state.tokens + elapsed * self.rate_bytes_per_sec).min(self.capacity);
+                if state.tokens >= need {
+                    state.tokens -= need;
+                    return;
+                }
+                (need - state.tokens) / self.rate_bytes_per_sec
+            };
+            let sleep_for = Duration::from_secs_f64(wait_seconds.max(0.001));
+            tokio::time::sleep(sleep_for).await;
+        }
+    }
+}
+
+/// P0 活跃计数与冷却窗口。
+pub struct P0Tracker {
+    active: AtomicUsize,
+    zero_since: Mutex<Option<Instant>>,
+    cooldown: Duration,
+}
+
+impl P0Tracker {
+    /// 创建计数器，`cooldown` 为 P0 归零后的限速保持窗口。
+    pub fn new(cooldown: Duration) -> Self {
+        P0Tracker {
+            active: AtomicUsize::new(0),
+            zero_since: Mutex::new(None),
+            cooldown,
+        }
+    }
+
+    /// 进入 P0 作用域，返回的守卫析构时自动减计数。
+    pub fn enter(self: &Arc<Self>) -> P0Guard {
+        self.active.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut guard) = self.zero_since.lock() {
+            *guard = None;
+        }
+        P0Guard {
+            tracker: Arc::clone(self),
+            active: true,
+        }
+    }
+
+    /// 当前活跃 P0 连接数。
+    pub fn active_count(&self) -> usize {
+        self.active.load(Ordering::SeqCst)
+    }
+
+    /// P0 是否处于活跃或冷却窗口内（决定 P2/P3 是否限速）。
+    pub fn p0_busy(&self) -> bool {
+        if self.active.load(Ordering::SeqCst) > 0 {
+            return true;
+        }
+        match self.zero_since.lock() {
+            Ok(guard) => match *guard {
+                Some(stamp) => stamp.elapsed() < self.cooldown,
+                None => false,
+            },
+            Err(_) => false,
+        }
+    }
+}
+
+/// P0 守卫：析构时递减活跃计数，归零时记录冷却起点。
+pub struct P0Guard {
+    tracker: Arc<P0Tracker>,
+    active: bool,
+}
+
+impl Drop for P0Guard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        let previous = self.tracker.active.fetch_sub(1, Ordering::SeqCst);
+        if previous <= 1 {
+            if let Ok(mut guard) = self.tracker.zero_since.lock() {
+                *guard = Some(Instant::now());
+            }
+        }
+    }
+}
+
+/// 为 TCP 连接开启 `TCP_NODELAY`（优先使用 socket2，失败时回退到 tokio 原生接口）。
+pub fn apply_tcp_nodelay(stream: &TcpStream) -> io::Result<()> {
+    let socket = socket2::SockRef::from(stream);
+    match socket.set_nodelay(true) {
+        Ok(()) => Ok(()),
+        Err(_) => stream.set_nodelay(true),
+    }
+}
+
+/// 带可选限速的单向复制；返回已复制字节数，结束时关闭写半端以传播 EOF。
+pub async fn copy_with_limit<R, W>(
+    mut reader: R,
+    mut writer: W,
+    limiter: Option<Arc<RateLimiter>>,
+) -> io::Result<u64>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let mut buf = vec![0u8; COPY_CHUNK];
+    let mut total: u64 = 0;
+    loop {
+        let read = reader.read(&mut buf).await?;
+        if read == 0 {
+            break;
+        }
+        if let Some(ref rate) = limiter {
+            rate.acquire(read).await;
+        }
+        writer.write_all(&buf[..read]).await?;
+        writer.flush().await?;
+        total += read as u64;
+    }
+    let _ = writer.shutdown().await;
+    Ok(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn p0计数与冷却窗口生效() {
+        let tracker = Arc::new(P0Tracker::new(Duration::from_millis(50)));
+        assert!(!tracker.p0_busy());
+        let guard = tracker.enter();
+        assert!(tracker.p0_busy());
+        assert_eq!(tracker.active_count(), 1);
+        drop(guard);
+        assert_eq!(tracker.active_count(), 0);
+        // 冷却窗口内仍视为 P0 活跃
+        assert!(tracker.p0_busy());
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!tracker.p0_busy());
+    }
+
+    #[tokio::test]
+    async fn 令牌桶限速产生可测量延迟() {
+        let limiter = RateLimiter::new(64);
+        let start = Instant::now();
+        limiter.acquire(16 * 1024).await;
+        // 64 KB/s 下发送 16 KiB 至少需要约 250ms
+        assert!(start.elapsed() >= Duration::from_millis(150));
+    }
+
+    #[tokio::test]
+    async fn 无限速复制保持字节完整() {
+        let payload = vec![0x5Au8; 40 * 1024];
+        let (mut client, server) = tokio::io::duplex(8 * 1024);
+        let data = payload.clone();
+        tokio::spawn(async move {
+            let _ = client.write_all(&data).await;
+        });
+        let mut out = Vec::new();
+        let copied = copy_with_limit(server, &mut out, None).await.expect("复制应成功");
+        assert_eq!(copied, payload.len() as u64);
+        assert_eq!(out, payload);
+    }
+}

@@ -1,0 +1,48 @@
+# MC-Net-Router 版本库忽略规则
+# 说明：本文件忽略全部构建/测试产物，并强制隔离根目录全部协作文档，绝不随代码同步到 GitHub。
+
+# ---------- 协作规范与交接文档（严禁入库） ----------
+/project-docs
+/project-docs
+/project-docs
+/project-docs
+/project-docs
+# 兜底：历史遗留或误建的 docs/ 目录整体不入库
+/docs/
+
+# ---------- Rust 构建产物 ----------
+/rust-core/target/
+**/target/
+
+# ---------- Gradle 缓存与构建产物 ----------
+.gradle/
+/mc-mod/.gradle/
+/mc-mod/**/build/
+/mc-mod/build/
+build/
+
+# ---------- Java 编译产物 ----------
+*.class
+*.hprof
+
+# ---------- Mod 打包产物 ----------
+*.jar
+!**/gradle/wrapper/gradle-wrapper.jar
+
+# ---------- GitHub Actions 注入的原生二进制（由 CI 现场编译产生，不入库） ----------
+/mc-mod/common/src/main/resources/natives/**
+
+# ---------- IDE 与操作系统临时文件 ----------
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------- 日志与临时文件 ----------
+*.log
+*.tmp
+*.swp
