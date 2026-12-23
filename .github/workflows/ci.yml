@@ -194,6 +194,7 @@ jobs:
       - name: Java 17 测试与 Forge Mod 打包
         if: steps.check.outputs.exists == 'true'
         shell: bash
+        working-directory: mc-mod
         run: |
           set -euo pipefail
           # 统一转换为正斜杠的 Windows 绝对路径，避免 bash 反斜杠转义导致 Java 侧路径解析异常
@@ -208,7 +209,7 @@ jobs:
             exit 1
           fi
           echo "侧车路径：${sidecar}"
-          if [ -f "mc-mod/forge/build.gradle" ]; then
+          if [ -f "forge/build.gradle" ]; then
             echo "检测到 :forge 模块，执行 :common:test 与 :forge:build"
             gradle :common:test :forge:build \
               "-Dmcnr.sidecar.path=${sidecar}" \
