@@ -2,6 +2,7 @@ package dev.mcnr.forge;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.file.Path;
 import java.util.List;
@@ -102,7 +103,11 @@ public final class McnrForgeMod {
         }
         Object path = modFile.getClass().getMethod("getFilePath").invoke(modFile);
         if (path instanceof Path) {
-            return ((Path) path).toUri().toURL();
+            try {
+                return ((Path) path).toUri().toURL();
+            } catch (MalformedURLException err) {
+                return null;
+            }
         }
         return null;
     }
