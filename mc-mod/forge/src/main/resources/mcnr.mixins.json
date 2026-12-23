@@ -1,0 +1,19 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "package": "dev.mcnr.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "plugin": "dev.mcnr.mixin.McnrMixinPlugin",
+  "mixins": [
+    "NettyBootstrapMixin",
+    "AuthlibLegacyProxyMixin",
+    "AuthlibModernProxyMixin",
+    "OkHttpClientMixin",
+    "ApacheHttpClientMixin"
+  ],
+  "client": [],
+  "server": [],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

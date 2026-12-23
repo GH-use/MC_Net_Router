@@ -2,3 +2,4 @@
 rootProject.name = 'mc-net-router-mod'
 
 include 'common'
+include 'forge'

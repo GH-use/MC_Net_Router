@@ -35,6 +35,16 @@ public final class McNetRouter {
         return INSTANCE;
     }
 
+    /** 使用默认游戏目录初始化（Forge 装配层反射取得真实游戏目录后优先调用带参版本）。 */
+    public boolean init() {
+        return initialize(null);
+    }
+
+    /** 使用指定游戏目录初始化；返回 Sidecar 是否就绪。 */
+    public boolean init(Path gameDir) {
+        return initialize(gameDir);
+    }
+
     /**
      * 初始化 Router；重复调用安全。返回 Sidecar 是否就绪。
      */
@@ -119,6 +129,12 @@ public final class McNetRouter {
     public String tokenHex() {
         SidecarManager manager = sidecarManager;
         return manager == null ? "" : manager.getTokenHex();
+    }
+
+    /** 返回 MCNR 鉴权令牌原始字节；未初始化时返回全零占位（调用方须先校验 isReady）。 */
+    public byte[] tokenBytes() {
+        SidecarManager manager = sidecarManager;
+        return manager == null ? new byte[16] : manager.getConfig().getTokenBytes();
     }
 
     public SidecarManager sidecarManager() {

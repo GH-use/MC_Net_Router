@@ -1,0 +1,59 @@
+// Forge 装配模块：仅使用编译期 @Mod 桩源集，最终 JAR 严格排除 net/minecraftforge/**
+plugins {
+    id 'java-library'
+}
+
+evaluationDependsOn(':common')
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+sourceSets {
+    stubs {
+        java {
+            srcDirs = ['src/stubs/java']
+        }
+    }
+    main {
+        java {
+            srcDirs = ['src/main/java']
+        }
+        resources {
+            srcDirs = ['src/main/resources']
+        }
+        compileClasspath += sourceSets.stubs.output
+    }
+}
+
+tasks.named('compileStubsJava') {
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('compileJava') {
+    dependsOn tasks.named('compileStubsJava')
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+
+dependencies {
+    implementation project(':common')
+    compileOnly 'io.netty:netty-all:4.1.82.Final'
+    compileOnly 'org.spongepowered:mixin:0.8.5'
+    compileOnly 'org.slf4j:slf4j-api:2.0.7'
+}
+
+tasks.named('jar') {
+    archiveBaseName = 'mc-net-router-forge'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest {
+        attributes 'MixinConfigs': 'mcnr.mixins.json'
+    }
+    // 打入本模块资源与类，以及 :common 的全部类与资源（含 natives 伴生二进制与 sha256）
+    from sourceSets.main.output
+    from project(':common').sourceSets.main.output
+    // 仅编译期使用的 Forge 桩绝不进入产物 JAR
+    exclude 'net/minecraftforge/**'
+}

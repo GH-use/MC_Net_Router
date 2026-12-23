@@ -20,11 +20,15 @@ public interface ModLookupProvider {
      */
     Optional<String> findModId(String className);
 
-    /** 默认启发式实现：原版 Minecraft 类归为 minecraft，其余取包名主体作为 modId。 */
+    /** 默认启发式实现：优先使用 Forge 装配层注册的代码来源映射，其次原版归为 minecraft，再次取包名主体。 */
     static ModLookupProvider heuristic() {
         return className -> {
             if (className == null || className.isEmpty()) {
                 return Optional.empty();
+            }
+            Optional<String> registered = ModLocationRegistry.findModIdForClass(className);
+            if (registered.isPresent()) {
+                return registered;
             }
             if (className.startsWith(MINECRAFT_PACKAGE_PREFIX)) {
                 return Optional.of("minecraft");

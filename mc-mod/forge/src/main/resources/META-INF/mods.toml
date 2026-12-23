@@ -1,0 +1,27 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+
+[[mods]]
+modId="mcnetrouter"
+version="0.1.0"
+displayName="MC Net Router"
+description="无 TUN 的 Minecraft 客户端按需路由 Mod，本地 Sidecar 负责直连与上游代理分流。"
+clientSideOnly=true
+displayTest="IGNORE_ALL_VERSION"
+
+[[dependencies.mcnetrouter]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[1.20.1,)"
+    ordering="NONE"
+    side="CLIENT"
+    type="required"
+
+[[dependencies.mcnetrouter]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47,)"
+    ordering="NONE"
+    side="CLIENT"
+    type="required"
