@@ -5,5 +5,7 @@ allprojects {
 
     repositories {
         mavenCentral()
+        // SpongePowered 仓库提供 Mixin 0.8.5 等编译期依赖（Maven Central 未收录）
+        maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
     }
 }
