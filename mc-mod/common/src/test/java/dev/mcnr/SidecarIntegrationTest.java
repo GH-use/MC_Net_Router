@@ -177,7 +177,7 @@ class SidecarIntegrationTest {
                                         byte[] data = new byte[buf.readableBytes()];
                                         buf.readBytes(data);
                                         synchronized (received) {
-                                            received.write(data);
+                                            received.writeBytes(data);
                                             if (received.toString(StandardCharsets.UTF_8).contains("hello-mcnr")) {
                                                 echoed.countDown();
                                             }
