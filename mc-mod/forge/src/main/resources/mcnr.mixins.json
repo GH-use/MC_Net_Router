@@ -9,7 +9,8 @@
     "AuthlibLegacyProxyMixin",
     "AuthlibModernProxyMixin",
     "OkHttpClientMixin",
-    "ApacheHttpClientMixin"
+    "ApacheHttpClientMixin",
+    "SimpleVoiceChatUdpMixin"
   ],
   "client": [],
   "server": [],

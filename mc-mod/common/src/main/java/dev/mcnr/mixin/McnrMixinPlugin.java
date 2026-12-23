@@ -29,11 +29,14 @@ public final class McnrMixinPlugin implements IMixinConfigPlugin {
     private static final String OKHTTP_RESOURCE = "okhttp3/OkHttpClient.class";
     /** Apache HttpClient 特征类资源。 */
     private static final String APACHE_HTTP_RESOURCE = "org/apache/http/client/HttpClient.class";
+    /** Simple Voice Chat 客户端 UDP 套接字实现类资源（用于条件启用 UDP 隧道 Mixin）。 */
+    private static final String SIMPLE_VOICE_CHAT_RESOURCE = OptionalVoiceChatMixins.SIMPLE_VOICE_CHAT_SOCKET_RESOURCE;
 
     private boolean legacyAuthlib;
     private boolean modernAuthlib;
     private boolean okHttpPresent;
     private boolean apacheHttpPresent;
+    private boolean simpleVoiceChatPresent;
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -42,8 +45,9 @@ public final class McnrMixinPlugin implements IMixinConfigPlugin {
         modernAuthlib = hasResource(loader, MODERN_AUTHLIB_RESOURCE);
         okHttpPresent = hasResource(loader, OKHTTP_RESOURCE);
         apacheHttpPresent = hasResource(loader, APACHE_HTTP_RESOURCE);
-        LOGGER.info("MCNR Mixin 环境探测：legacyAuthlib={} modernAuthlib={} okhttp={} apacheHttp={}",
-                legacyAuthlib, modernAuthlib, okHttpPresent, apacheHttpPresent);
+        simpleVoiceChatPresent = hasResource(loader, SIMPLE_VOICE_CHAT_RESOURCE);
+        LOGGER.info("MCNR Mixin 环境探测：legacyAuthlib={} modernAuthlib={} okhttp={} apacheHttp={} simpleVoiceChat={}",
+                legacyAuthlib, modernAuthlib, okHttpPresent, apacheHttpPresent, simpleVoiceChatPresent);
     }
 
     @Override
@@ -65,6 +69,9 @@ public final class McnrMixinPlugin implements IMixinConfigPlugin {
         }
         if ("ApacheHttpClientMixin".equals(simpleName)) {
             return apacheHttpPresent;
+        }
+        if ("SimpleVoiceChatUdpMixin".equals(simpleName)) {
+            return simpleVoiceChatPresent;
         }
         return true;
     }

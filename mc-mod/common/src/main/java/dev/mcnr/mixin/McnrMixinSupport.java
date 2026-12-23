@@ -1,16 +1,19 @@
 package dev.mcnr.mixin;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.ProxySelector;
+import java.net.SocketAddress;
 import java.net.http.HttpClient;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import dev.mcnr.McNetRouter;
+import dev.mcnr.net.UdpTunnelBridge;
 
 /**
  * Mixin 公共工具：统一判断是否可接管（回环旁路与 Fail-Open），并以反射方式替换
@@ -20,6 +23,23 @@ public final class McnrMixinSupport {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(McnrMixinSupport.class);
     private static final String LOOPBACK_HOST = "127.0.0.1";
+    /** 全局共享的语音 UDP 隧道桥接器，端点状态实时读取全局 Router。 */
+    private static final UdpTunnelBridge VOICE_UDP_BRIDGE = new UdpTunnelBridge(new UdpTunnelBridge.EndpointProvider() {
+        @Override
+        public boolean shouldRoute() {
+            return McnrMixinSupport.shouldRoute();
+        }
+
+        @Override
+        public int proxyPort() {
+            return McNetRouter.getInstance().proxyPort();
+        }
+
+        @Override
+        public byte[] tokenBytes() {
+            return McNetRouter.getInstance().tokenBytes();
+        }
+    }, "voicechat", "voice_udp", "voice_udp_tunnel");
 
     private McnrMixinSupport() {
     }
@@ -80,6 +100,59 @@ public final class McnrMixinSupport {
                     }
                 }
             }
+        }
+    }
+
+    /** 尝试将语音 UDP 数据报送入 MCNR Mode=0x02 隧道；失败返回 false 交由原逻辑直连。 */
+    public static boolean tunnelVoiceDatagram(byte[] payload, SocketAddress address) {
+        return VOICE_UDP_BRIDGE.send(payload, address);
+    }
+
+    /** 是否存在活动语音 UDP 隧道。 */
+    public static boolean hasVoiceTunnel() {
+        return VOICE_UDP_BRIDGE.hasActiveTunnel();
+    }
+
+    /** 阻塞读取一条语音 UDP 回传数据报；无活动隧道时返回 null。 */
+    public static UdpTunnelBridge.Datagram receiveVoiceDatagramBlocking() throws InterruptedException {
+        return VOICE_UDP_BRIDGE.receiveBlocking();
+    }
+
+    /** 关闭全部语音 UDP 隧道。 */
+    public static void closeVoiceTunnels() {
+        VOICE_UDP_BRIDGE.closeAll();
+    }
+
+    /** 通过动态代理构造语音 Mod 的 RawUdpPacket 实例，避免编译期依赖对方接口。 */
+    public static Object createRawUdpPacket(Class<?> packetType, byte[] payload, SocketAddress address) {
+        if (packetType == null || !packetType.isInterface()) {
+            return null;
+        }
+        InvocationHandler handler = (proxy, method, args) -> {
+            String name = method.getName();
+            switch (name) {
+                case "getData":
+                    return payload.clone();
+                case "getTimestamp":
+                    return System.currentTimeMillis();
+                case "getSocketAddress":
+                    return address;
+                case "toString":
+                    return "McnrRawUdpPacket(" + payload.length + "B)";
+                case "hashCode":
+                    return System.identityHashCode(proxy);
+                case "equals":
+                    return args != null && args.length == 1 && proxy == args[0];
+                default:
+                    return null;
+            }
+        };
+        try {
+            return java.lang.reflect.Proxy.newProxyInstance(
+                    packetType.getClassLoader(), new Class<?>[] {packetType}, handler);
+        } catch (IllegalArgumentException | NullPointerException err) {
+            LOGGER.debug("构造 RawUdpPacket 代理失败（忽略）：{}", err.getMessage());
+            return null;
         }
     }
 
