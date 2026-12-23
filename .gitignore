@@ -7,6 +7,8 @@
 /project-docs
 /project-docs
 /project-docs
+# 本地私有 CI 轮询脚本（严禁同步至 GitHub）
+/project-docs
 # 兜底：历史遗留或误建的 docs/ 目录整体不入库
 /docs/
 
