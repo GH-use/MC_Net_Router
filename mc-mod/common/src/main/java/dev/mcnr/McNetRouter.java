@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import dev.mcnr.net.RouterProxySelector;
+import dev.mcnr.net.TagHintClient;
 import dev.mcnr.sidecar.SidecarConfig;
 import dev.mcnr.sidecar.SidecarManager;
 import dev.mcnr.tagging.StackTagResolver;
@@ -61,8 +62,8 @@ public final class McNetRouter {
             if (started) {
                 this.proxySelector = new RouterProxySelector(
                         manager.getProxyPort(),
-                        manager.getApiPort(),
-                        config.getTokenHex(),
+                        new TagHintClient(manager.getApiPort(), config.getTokenHex()),
+                        tagResolver,
                         manager::isReady);
                 LOGGER.info("MC-Net-Router 初始化完成：proxy_port={} api_port={}",
                         manager.getProxyPort(), manager.getApiPort());

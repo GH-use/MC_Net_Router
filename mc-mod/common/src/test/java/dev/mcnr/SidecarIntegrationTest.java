@@ -227,8 +227,8 @@ class SidecarIntegrationTest {
             }
             assertFalse(manager.isReady(), "强杀后 SidecarManager 必须判定为未就绪");
 
-            selector = new RouterProxySelector(
-                    manager.getProxyPort(), manager.getApiPort(), manager.getTokenHex(), manager::isReady);
+            TagHintClient hints = new TagHintClient(manager.getApiPort(), manager.getTokenHex());
+            selector = new RouterProxySelector(manager.getProxyPort(), hints, new StackTagResolver(), manager::isReady);
             List<Proxy> proxies = selector.select(URI.create("http://example.com/"));
             assertEquals(1, proxies.size(), "代理选择器应始终返回一条结果");
             assertEquals(Proxy.NO_PROXY, proxies.get(0), "未就绪时必须 Fail-Open 返回直连");

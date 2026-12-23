@@ -1,12 +1,16 @@
 package dev.mcnr.net;
 
+import java.io.IOException;
 import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -36,10 +40,23 @@ public final class TagHintClient implements AutoCloseable {
             return thread;
         });
         this.client = HttpClient.newBuilder()
-                .proxy(Proxy.NO_PROXY)
+                .proxy(new NoProxySelector())
                 .connectTimeout(Duration.ofMillis(500))
                 .executor(this.executor)
                 .build();
+    }
+
+    /** 强制直连的选择器：标签上报走本机控制接口，绝不能再次进入全局代理链形成回环。 */
+    private static final class NoProxySelector extends ProxySelector {
+        @Override
+        public List<Proxy> select(URI uri) {
+            return List.of(Proxy.NO_PROXY);
+        }
+
+        @Override
+        public void connectFailed(URI uri, SocketAddress sa, IOException ioe) {
+            // 直连无需处理失败回调
+        }
     }
 
     /** 异步上报连接标签（host / port / mod / layer）。 */

@@ -31,11 +31,6 @@ public final class RouterProxySelector extends ProxySelector {
     private final StackTagResolver tagResolver;
     private final BooleanSupplier readyCheck;
 
-    /** 使用默认标签解析器与就绪检查（始终可用）构建选择器。 */
-    public RouterProxySelector(int proxyPort, int apiPort, String tokenHex) {
-        this(proxyPort, new TagHintClient(apiPort, tokenHex), new StackTagResolver(), () -> true);
-    }
-
     /** 使用外部注入的标签客户端、解析器与就绪检查构建选择器。 */
     public RouterProxySelector(
             int proxyPort,
