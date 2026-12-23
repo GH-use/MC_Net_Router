@@ -230,7 +230,7 @@ fn spawn_echo_server() -> SocketAddr {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn 场景一_mcnr鉴权与规则拦截及tcp回显() {
+fn scenario_1_mcnr_auth_rule_reject_tcp_echo() {
     let echo = spawn_echo_server();
     let rules = "[[rules]]\nname = \"阻断目标\"\ndomains = [\"blocked.invalid\"]\npriority = \"P4\"\noutbound = \"reject\"\n\n\
 [[rules]]\nname = \"兜底直连\"\npriority = \"P3\"\noutbound = \"direct\"\n";
@@ -276,7 +276,7 @@ fn 场景一_mcnr鉴权与规则拦截及tcp回显() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn 场景二_握手嗅探分类且首包零丢字节() {
+fn scenario_2_handshake_sniff_and_zero_byte_loss() {
     let echo = spawn_echo_server();
     let rules = "[[rules]]\nname = \"列表Ping\"\ntraffic_types = [\"mc_status_ping\"]\npriority = \"P1\"\noutbound = \"direct\"\n\n\
 [[rules]]\nname = \"游戏主连接\"\ntraffic_types = [\"mc_game_play\"]\npriority = \"P0\"\noutbound = \"direct\"\n\n\
@@ -497,7 +497,7 @@ fn mcnr_udp_roundtrip(sidecar: &Sidecar, target_host: &str, target_port: u16, pa
 }
 
 #[test]
-fn 场景三_上游socks5透传与udp隧道降级() {
+fn scenario_3_socks5_passthrough_and_udp_uot_fallback() {
     let echo = spawn_echo_server();
     let magic = "sp.v2.udp-over-tcp.arpa".to_string();
 
@@ -576,7 +576,7 @@ fn read_bytes_elapsed(stream: &mut StdTcpStream, want: usize) -> Duration {
 }
 
 #[test]
-fn 场景四_p0活跃时p2限速生效且冷却后解除() {
+fn scenario_4_p2_throttle_while_p0_active() {
     let echo = spawn_echo_server();
     let sidecar = start_sidecar(&p2_config());
 
@@ -626,7 +626,7 @@ fn 场景四_p0活跃时p2限速生效且冷却后解除() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn 场景五_单端口三协议并行转发() {
+fn scenario_5_single_port_multiprotocol() {
     let echo = spawn_echo_server();
     let rules = "[[rules]]\nname = \"兜底直连\"\npriority = \"P3\"\noutbound = \"direct\"\n";
     let sidecar = start_sidecar(&base_config(rules));
@@ -683,7 +683,7 @@ fn 场景五_单端口三协议并行转发() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn 场景六_关闭stdin后自动退出() {
+fn scenario_6_exit_after_stdin_close() {
     let dir = temp_dir();
     let config_path = dir.join("mc-net-router.toml");
     std::fs::write(&config_path, base_config("")).expect("写入退出测试配置失败");

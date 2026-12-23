@@ -82,7 +82,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 标签写入与取出遵循先进先出() {
+    fn test_tag_fifo() {
         let cache = TagCache::new(Duration::from_secs(5));
         cache.insert("Textures.Minecraft.NET", 443, "minecraft", "jdk_http");
         cache.insert("textures.minecraft.net", 443, "optifine", "jdk_http");
@@ -95,7 +95,7 @@ mod tests {
     }
 
     #[test]
-    fn 过期标签被惰性清理() {
+    fn test_expired_tag_lazy_cleanup() {
         let cache = TagCache::new(Duration::from_millis(1));
         cache.insert("example.com", 80, "mod", "jdk_http");
         std::thread::sleep(Duration::from_millis(5));

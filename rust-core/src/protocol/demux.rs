@@ -79,7 +79,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 协议判定符合规范() {
+    fn test_protocol_classification() {
         assert_eq!(classify([0x4D, 0x43]), Some(ProtocolKind::Mcnr));
         assert_eq!(classify([0x05, 0x01]), Some(ProtocolKind::Socks5));
         assert_eq!(classify([0x43, 0x4F]), Some(ProtocolKind::Http));

@@ -354,8 +354,8 @@ impl ProxyConnection {
         let qos = Arc::clone(&self.qos);
         let priority = self.plan.priority;
 
-        let (mut client_reader, mut client_writer) = client.into_split();
-        let (mut upstream_reader, mut upstream_writer) = upstream.into_split();
+        let (client_reader, mut client_writer) = client.into_split();
+        let (upstream_reader, mut upstream_writer) = upstream.into_split();
 
         if !early_c2s.is_empty() {
             upstream_writer.write_all(&early_c2s).await?;
@@ -491,19 +491,19 @@ impl ProxyConnection {
 
         let writer_task = tokio::spawn(async move {
             while let Some(payload) = from_upstream_rx.recv().await {
-                match mcnr::encode_udp_frame(&payload) {
-                    Ok(frame) => {
-                        if client_writer.write_all(&frame).await.is_err() {
-                            break;
-                        }
-                        if client_writer.flush().await.is_err() {
-                            break;
-                        }
-                    }
+                // 显式标注帧类型，避免解构时被推断为未定长切片 [u8]
+                let frame: Vec<u8> = match mcnr::encode_udp_frame(payload.as_slice()) {
+                    Ok(encoded) => encoded,
                     Err(err) => {
                         tracing::warn!("UDP 回包编码失败：{err}");
                         break;
                     }
+                };
+                if client_writer.write_all(&frame).await.is_err() {
+                    break;
+                }
+                if client_writer.flush().await.is_err() {
+                    break;
                 }
             }
         });

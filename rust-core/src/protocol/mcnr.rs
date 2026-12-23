@@ -242,7 +242,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 常量时间令牌比对() {
+    fn test_constant_time_token_compare() {
         let expected = [0x11u8; 16];
         assert!(token_matches(&expected, &expected));
         let mut other = expected;
@@ -251,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn UDP 帧编码为大端长度前缀() {
+    fn test_udp_frame_big_endian_encoding() {
         let frame = encode_udp_frame(&[0xAA, 0xBB]).expect("编码应成功");
         assert_eq!(frame, vec![0x00, 0x02, 0xAA, 0xBB]);
         let oversized = vec![0u8; MAX_UDP_PAYLOAD + 1];
@@ -259,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn 响应帧状态码对齐() {
+    fn test_response_status_frames() {
         assert_eq!(McnrStatus::Ok.frame(), [0x4D, 0x00]);
         assert_eq!(McnrStatus::AuthFailed.frame(), [0x4D, 0x01]);
         assert_eq!(McnrStatus::RejectedByRule.frame(), [0x4D, 0x02]);

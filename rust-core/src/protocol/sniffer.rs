@@ -98,30 +98,27 @@ pub async fn sniff_stream(stream: &TcpStream, max_bytes: usize, timeout: Duratio
     let limit = max_bytes.clamp(2, 8192);
     let mut buf = vec![0u8; limit];
     let deadline = Instant::now() + timeout;
-    let mut last_read = 0usize;
 
     loop {
-        match stream.peek(&mut buf).await {
-            Ok(read) => {
-                last_read = read;
-                if read >= 2 {
-                    let result = sniff_bytes(&buf[..read]);
-                    if result.settled() || read >= limit {
-                        return result;
-                    }
-                }
-            }
+        let read = match stream.peek(&mut buf).await {
+            Ok(read) => read,
             Err(err) => {
                 tracing::debug!("协议嗅探读取失败，按无结论继续：{err}");
                 return SniffResult::default();
             }
+        };
+        if read >= 2 {
+            let result = sniff_bytes(&buf[..read]);
+            if result.settled() || read >= limit {
+                return result;
+            }
         }
 
         if Instant::now() >= deadline {
-            return if last_read == 0 {
+            return if read == 0 {
                 SniffResult::default()
             } else {
-                sniff_bytes(&buf[..last_read])
+                sniff_bytes(&buf[..read])
             };
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -386,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn 识别登录握手为游戏连接() {
+    fn test_login_handshake_is_game_play() {
         let packet = build_handshake("mc.example.com", 25565, 2);
         let result = sniff_bytes(&packet);
         assert_eq!(result.traffic_type, Some(TrafficType::McGamePlay));
@@ -394,28 +391,28 @@ mod tests {
     }
 
     #[test]
-    fn 识别列表ping为状态查询() {
+    fn test_status_ping_handshake_is_status_ping() {
         let packet = build_handshake("mc.example.com", 25565, 1);
         let result = sniff_bytes(&packet);
         assert_eq!(result.traffic_type, Some(TrafficType::McStatusPing));
     }
 
     #[test]
-    fn 握手包不完整时不判定() {
+    fn test_incomplete_handshake_not_classified() {
         let mut packet = build_handshake("mc.example.com", 25565, 2);
         packet.pop();
         assert_eq!(sniff_bytes(&packet).traffic_type, None);
     }
 
     #[test]
-    fn 握手后紧跟的下一个包不影响判定() {
+    fn test_trailing_packet_does_not_affect_classification() {
         let mut packet = build_handshake("mc.example.com", 25565, 2);
         packet.extend_from_slice(&[0x01, 0x00]);
         assert_eq!(sniff_bytes(&packet).traffic_type, Some(TrafficType::McGamePlay));
     }
 
     #[test]
-    fn 识别明文HTTP与资源下载() {
+    fn test_plain_http_asset_download() {
         let raw = b"GET /assets/pack.zip HTTP/1.1\r\nHost: resources.example.com\r\n\r\n";
         let result = sniff_bytes(raw);
         assert_eq!(result.http_host.as_deref(), Some("resources.example.com"));
@@ -424,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn 非资源路径不标记下载() {
+    fn test_non_asset_path_not_download() {
         let raw = b"GET /index.html HTTP/1.1\r\nHost: example.com\r\n\r\n";
         let result = sniff_bytes(raw);
         assert_eq!(result.traffic_type, None);

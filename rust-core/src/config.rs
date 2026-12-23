@@ -419,7 +419,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 通配符域名匹配() {
+    fn test_wildcard_domain_matching() {
         assert!(domain_matches("*.telemetry.minecraft.net", "a.telemetry.minecraft.net"));
         assert!(domain_matches("*.telemetry.minecraft.net", "telemetry.minecraft.net"));
         assert!(!domain_matches("*.telemetry.minecraft.net", "evil-telemetry.minecraft.net"));
@@ -428,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn 规则按顺序首次命中() {
+    fn test_rule_first_match_in_order() {
         let config = Config::default();
         let ctx = MatchContext {
             host: Some("snoop.minecraft.net"),
@@ -452,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn 默认配置可序列化并回读() {
+    fn test_default_config_roundtrip() {
         let config = Config::default();
         let text = config.to_toml_string().expect("默认配置必须可序列化");
         let parsed: Config = toml::from_str(&text).expect("序列化结果必须可回读");

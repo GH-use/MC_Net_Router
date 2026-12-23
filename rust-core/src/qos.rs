@@ -226,7 +226,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn p0计数与冷却窗口生效() {
+    fn test_p0_counter_and_cooldown() {
         let tracker = Arc::new(P0Tracker::new(Duration::from_millis(50)));
         assert!(!tracker.p0_busy());
         let guard = tracker.enter();
@@ -241,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn 限速器只对p2与p3生效() {
+    fn test_limiter_only_for_p2_p3() {
         let p0 = Arc::new(P0Tracker::new(Duration::from_millis(50)));
         let manager = QosManager::new(Arc::clone(&p0), 128, 64);
         assert!(manager.limiter_for(Priority::P2).is_some());
@@ -252,7 +252,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn 令牌桶限速产生可测量延迟() {
+    async fn test_token_bucket_delay() {
         let limiter = RateLimiter::new(64);
         let start = Instant::now();
         limiter.acquire(16 * 1024).await;
@@ -261,7 +261,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn 无限速复制保持字节完整() {
+    async fn test_copy_without_limit_preserves_bytes() {
         let payload = vec![0x5Au8; 40 * 1024];
         let (mut client, server) = tokio::io::duplex(8 * 1024);
         let data = payload.clone();
@@ -277,7 +277,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn p0空闲时p2复制不限速() {
+    async fn test_p2_full_speed_when_p0_idle() {
         let p0 = Arc::new(P0Tracker::new(Duration::from_millis(50)));
         let manager = QosManager::new(Arc::clone(&p0), 8, 8);
         let payload = vec![0x11u8; 64 * 1024];
