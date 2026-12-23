@@ -1,0 +1,4 @@
+// MC-Net-Router Java 17 标准 Gradle 多模块工程（禁止引入 ForgeGradle / Loom）
+rootProject.name = 'mc-net-router-mod'
+
+include 'common'

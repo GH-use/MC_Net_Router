@@ -1,0 +1,9 @@
+// MC-Net-Router 根构建脚本：统一仓库与基础坐标，所有子模块锁定 Java 17
+allprojects {
+    group = 'dev.mcnr'
+    version = '0.1.0'
+
+    repositories {
+        mavenCentral()
+    }
+}
