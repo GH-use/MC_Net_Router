@@ -5,9 +5,11 @@ import java.io.InputStream;
 import java.util.List;
 import java.util.Set;
 
+import org.objectweb.asm.tree.ClassNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
+import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
 /**
  * MC-Net-Router Mixin 配置插件：仅通过类路径资源探测目标类是否存在（禁止 Class.forName），
@@ -77,7 +79,15 @@ public final class McnrMixinPlugin implements IMixinConfigPlugin {
         return null;
     }
 
-    // preApply / postApply 为 IMixinConfigPlugin 的默认空实现，本插件无需额外处理
+    @Override
+    public void preApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
+        // 无前置处理
+    }
+
+    @Override
+    public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
+        // 无后置处理
+    }
 
     private static boolean hasResource(ClassLoader loader, String path) {
         if (loader == null) {
