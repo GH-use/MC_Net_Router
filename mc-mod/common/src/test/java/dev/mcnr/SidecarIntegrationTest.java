@@ -92,7 +92,6 @@ class SidecarIntegrationTest {
             assertTrue(manager.getApiPort() > 0, "应解析出控制端口");
 
             HttpClient client = HttpClient.newBuilder()
-                    .proxy(Proxy.NO_PROXY)
                     .connectTimeout(Duration.ofSeconds(2))
                     .build();
 
