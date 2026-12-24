@@ -74,6 +74,7 @@ pub async fn handle(mut stream: TcpStream, router: Arc<Router>, peer: SocketAddr
             mod_id: mod_id.as_str(),
             traffic_type,
             protocol: "tcp",
+            inbound: "SOCKS5",
         })
         .await;
 

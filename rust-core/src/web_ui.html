@@ -6,16 +6,9 @@
 <title>MC-Net-Router 配置面板</title>
 <style>
 :root {
-  --bg: #0f1210;
-  --panel: #1b211c;
-  --panel-2: #232b24;
-  --border: #3a4a3c;
-  --text: #d8e6d2;
-  --muted: #8ba08c;
-  --green: #6bc46b;
-  --green-dark: #2f6d37;
-  --red: #d66d5b;
-  --gold: #d8b45a;
+  --bg: #0f1210; --panel: #1b211c; --panel-2: #232b24; --border: #3a4a3c;
+  --text: #d8e6d2; --muted: #8ba08c; --green: #6bc46b; --green-dark: #2f6d37;
+  --red: #d66d5b; --gold: #d8b45a;
 }
 * { box-sizing: border-box; }
 body {
@@ -27,75 +20,64 @@ body {
   background-size: 16px 16px;
   color: var(--text);
   font-family: "Consolas", "Courier New", monospace;
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: 14px; line-height: 1.6;
 }
 header {
-  padding: 18px 24px;
-  border-bottom: 4px solid var(--green-dark);
-  background: #121812;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
+  padding: 18px 24px; border-bottom: 4px solid var(--green-dark); background: #121812;
+  display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
 }
 h1 { margin: 0; font-size: 20px; letter-spacing: 2px; color: var(--green); text-shadow: 2px 2px 0 #000; }
 .badge { color: var(--muted); font-size: 12px; }
 main { max-width: 1080px; margin: 0 auto; padding: 20px; display: grid; gap: 16px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
-.panel {
-  background: var(--panel);
-  border: 2px solid var(--border);
-  box-shadow: 4px 4px 0 #000;
-  padding: 16px;
-}
+.panel { background: var(--panel); border: 2px solid var(--border); box-shadow: 4px 4px 0 #000; padding: 16px; }
 .panel h2 { margin: 0 0 12px; font-size: 15px; color: var(--gold); letter-spacing: 1px; }
-.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; flex-wrap: wrap; }
 label { color: var(--muted); }
 input[type="text"], select, input[type="number"] {
-  background: #0b0f0b;
-  color: var(--text);
-  border: 2px solid var(--border);
-  padding: 6px 8px;
-  font-family: inherit;
-  font-size: 13px;
-  min-width: 160px;
+  background: #0b0f0b; color: var(--text); border: 2px solid var(--border);
+  padding: 6px 8px; font-family: inherit; font-size: 13px; min-width: 140px;
 }
 input[type="range"] { accent-color: var(--green); }
 button {
-  background: var(--panel-2);
-  color: var(--text);
-  border: 2px solid var(--border);
-  box-shadow: 2px 2px 0 #000;
-  padding: 6px 12px;
-  font-family: inherit;
-  font-size: 13px;
-  cursor: pointer;
+  background: var(--panel-2); color: var(--text); border: 2px solid var(--border);
+  box-shadow: 2px 2px 0 #000; padding: 6px 12px; font-family: inherit; font-size: 13px; cursor: pointer;
 }
 button:hover { border-color: var(--green); color: var(--green); }
 button.primary { background: var(--green-dark); border-color: var(--green); color: #eaffea; }
 button.danger { border-color: var(--red); color: var(--red); }
+button.small { padding: 2px 8px; font-size: 12px; box-shadow: none; }
+button.active { border-color: var(--green); color: var(--green); }
 table { width: 100%; border-collapse: collapse; }
-th, td { border-bottom: 1px solid var(--border); padding: 6px 4px; text-align: left; font-size: 13px; }
+th, td { border-bottom: 1px solid var(--border); padding: 6px 4px; text-align: left; font-size: 13px; vertical-align: middle; }
 th { color: var(--muted); font-weight: normal; }
 .muted { color: var(--muted); font-size: 12px; }
 .statusbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-.switch {
-  width: 64px; height: 30px; border: 2px solid var(--border); background: #0b0f0b;
-  position: relative; cursor: pointer; box-shadow: 2px 2px 0 #000;
-}
-.switch .knob {
-  position: absolute; top: 2px; left: 2px; width: 26px; height: 22px;
-  background: var(--muted); transition: left .12s steps(2);
-}
+.switch { width: 64px; height: 30px; border: 2px solid var(--border); background: #0b0f0b; position: relative; cursor: pointer; box-shadow: 2px 2px 0 #000; }
+.switch .knob { position: absolute; top: 2px; left: 2px; width: 26px; height: 22px; background: var(--muted); transition: left .12s steps(2); }
 .switch.on { border-color: var(--green); }
 .switch.on .knob { left: 32px; background: var(--green); }
-pre {
-  margin: 0; padding: 10px; background: #0b0f0b; border: 2px solid var(--border);
-  max-height: 260px; overflow: auto; font-size: 12px; white-space: pre-wrap;
-}
+pre { margin: 0; padding: 10px; background: #0b0f0b; border: 2px solid var(--border); max-height: 260px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
 .notice { color: var(--gold); font-size: 12px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.card { background: #0b0f0b; border: 2px solid var(--border); padding: 10px; }
+.card .title { color: var(--muted); font-size: 12px; }
+.card .value { font-size: 17px; color: var(--green); }
+.tag { display: inline-block; padding: 1px 6px; border: 1px solid var(--border); font-size: 12px; }
+.tag.proxy { color: var(--green); border-color: var(--green); }
+.tag.direct { color: var(--gold); border-color: var(--gold); }
+.tag.reject { color: var(--red); border-color: var(--red); }
+.tag.active { color: var(--green); }
+.tag.closed, .tag.failed, .tag.rejected { color: var(--red); }
+.logwrap { max-height: 300px; overflow: auto; }
+details summary { cursor: pointer; color: var(--muted); margin-top: 10px; }
+.domain-group { border: 1px solid var(--border); padding: 8px 10px; margin: 8px 0; }
+.domain-group .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.domain-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 0; border-top: 1px dashed var(--border); }
+.domain-item code { font-size: 12px; }
+.priority-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin-top: 10px; font-size: 12px; }
+.priority-legend div { border: 1px solid var(--border); padding: 6px 8px; }
+.speed-value { cursor: pointer; border: 2px solid var(--border); background: #0b0f0b; padding: 2px 8px; color: var(--gold); font-size: 13px; }
 </style>
 </head>
 <body>
@@ -121,25 +103,35 @@ pre {
     </section>
 
     <section class="panel">
-      <h2>上游 SOCKS5 出口</h2>
+      <h2>上游出口（SOCKS5 / 直连）</h2>
       <div class="row">
-        <label>游戏代理 game_socks5</label>
-        <input type="text" id="gameSocks" placeholder="127.0.0.1:1080">
+        <label><input type="checkbox" id="unifiedOutbound"> 统一使用单个出口</label>
+        <span class="muted">两出口一致时默认勾选；取消可分别配置游戏与下载出口</span>
       </div>
-      <div class="row">
+      <div class="row" id="gameOutboundRow">
+        <label>游戏出口 game_socks5</label>
+        <select id="gameType">
+          <option value="socks5">SOCKS5 代理</option>
+          <option value="direct">直连</option>
+        </select>
+        <input type="text" id="gameSocks" placeholder="留空即直连，例如 127.0.0.1:1080">
+      </div>
+      <div class="row" id="downloadOutboundRow">
         <label>下载出口 download_socks5</label>
-        <input type="text" id="downloadSocks" placeholder="127.0.0.1:1081">
+        <select id="downloadType">
+          <option value="socks5">SOCKS5 代理</option>
+          <option value="direct">直连</option>
+        </select>
+        <input type="text" id="downloadSocks" placeholder="留空即直连，例如 127.0.0.1:1081">
       </div>
-      <div class="muted">填写 proxyN / proxy 本地 SOCKS5 监听地址。</div>
+      <div class="muted">代理地址留空直接保存即可走直连；仅当地址非空且格式非法时拒绝保存。</div>
     </section>
   </div>
 
   <section class="panel">
     <h2>逐服独立分流</h2>
     <table>
-      <thead>
-        <tr><th>服务器地址</th><th>模式</th><th>操作</th></tr>
-      </thead>
+      <thead><tr><th>服务器地址</th><th>模式</th><th>操作</th></tr></thead>
       <tbody id="serverRows"></tbody>
     </table>
     <div class="row" style="margin-top:12px">
@@ -152,45 +144,92 @@ pre {
     </div>
   </section>
 
+  <section class="panel">
+    <h2>快捷域名分流（完整 MC 生态）</h2>
+    <div id="domainGroups"></div>
+  </section>
+
   <div class="grid">
     <section class="panel">
-      <h2>快捷域名分流</h2>
+      <h2>P0 / P1 / P2 / P3 优先级说明</h2>
       <div class="row">
-        <label>piston-meta.mojang.com</label>
-        <select id="pistonRoute">
-          <option value="game_socks5">走游戏代理</option>
-          <option value="direct">直连</option>
+        <label>示例规则优先级说明</label>
+        <select id="priorityLegend">
+          <option value="P0">P0：实时游戏游玩 / 语音（最高优，永不限速）</option>
+          <option value="P1">P1：服务器列表 Ping / 登录认证 / 皮肤（高优，不限速）</option>
+          <option value="P2">P2：材质包 / 资源下载（中优，游玩时动态让路限速）</option>
+          <option value="P3">P3：后台更新检查 / 默认兜底（低优，限并发并动态限速）</option>
         </select>
       </div>
-      <div class="notice">按需调整常用域名走向，保存后自动写入规则表。</div>
+      <div class="priority-legend">
+        <div><b>P0</b> 实时游戏游玩 / 语音（最高优，永不限速）</div>
+        <div><b>P1</b> 服务器列表 Ping / 登录认证 / 皮肤（高优，不限速）</div>
+        <div><b>P2</b> 材质包 / 资源下载（中优，游玩时动态让路限速）</div>
+        <div><b>P3</b> 后台更新检查 / 默认兜底（低优，限并发并动态限速）</div>
+      </div>
     </section>
 
     <section class="panel">
       <h2>P2 / P3 流中动态让路限速</h2>
       <div class="row">
-        <label>P2 限速：<span id="p2Val">2048</span> KB/s</label>
-        <input type="range" id="p2Limit" min="64" max="16384" step="64">
+        <label>P2 限速：<button class="speed-value" id="p2Val" title="点击切换 KB/s 与 MB/s">2048 KB/s</button></label>
+        <div>
+          <button class="small" data-step="p2Limit:-64">-</button>
+          <button class="small" data-step="p2Limit:64">+</button>
+          <input type="range" id="p2Limit" min="0" max="16384" step="64">
+        </div>
       </div>
       <div class="row">
-        <label>P3 限速：<span id="p3Val">512</span> KB/s</label>
-        <input type="range" id="p3Limit" min="32" max="4096" step="32">
+        <label>P3 限速：<button class="speed-value" id="p3Val" title="点击切换 KB/s 与 MB/s">512 KB/s</button></label>
+        <div>
+          <button class="small" data-step="p3Limit:-64">-</button>
+          <button class="small" data-step="p3Limit:64">+</button>
+          <input type="range" id="p3Limit" min="0" max="16384" step="64">
+        </div>
       </div>
-      <div class="muted">P0 活跃或冷却窗口内自动限速，结束后自动恢复。</div>
+      <div class="muted">每格 64 KB/s（0 为不限速）；P0 活跃或冷却窗口内自动限速，结束后自动恢复。</div>
     </section>
   </div>
 
   <section class="panel">
-    <h2>实时统计 /stats</h2>
+    <h2>实时统计与连接日志</h2>
+    <div class="cards">
+      <div class="card"><div class="title">活跃 P0</div><div class="value" id="cardP0">0</div></div>
+      <div class="card"><div class="title">总上行</div><div class="value" id="cardUp">0 B</div></div>
+      <div class="card"><div class="title">总下行</div><div class="value" id="cardDown">0 B</div></div>
+      <div class="card"><div class="title">按类型分布</div><div class="value" id="cardTypes" style="font-size:12px">-</div></div>
+    </div>
     <div class="row">
       <button id="refreshStats">刷新统计</button>
+      <button id="clearLogs">清空日志</button>
       <span id="statsSummary" class="badge"></span>
     </div>
-    <pre id="statsBox">点击刷新查看实时连接与流量统计</pre>
+    <div class="logwrap">
+      <table>
+        <thead>
+          <tr><th>时间</th><th>目标</th><th>方式</th><th>协议</th><th>优先级</th><th>状态</th><th>实时上行</th><th>实时下行</th></tr>
+        </thead>
+        <tbody id="logRows"><tr><td colspan="8" class="muted">点击刷新查看连接日志</td></tr></tbody>
+      </table>
+    </div>
+    <details>
+      <summary>查看原始 /stats JSON</summary>
+      <pre id="statsBox">点击刷新查看实时连接与流量统计</pre>
+    </details>
   </section>
 </main>
 <script>
 const token = new URLSearchParams(location.search).get('token') || '';
 let config = null;
+let speedUnit = 'KB/s';
+
+const DOMAIN_GROUPS = [
+  ['微软 / Xbox 认证', ['login.live.com', 'login.microsoftonline.com', 'user.auth.xboxlive.com', 'xsts.auth.xboxlive.com', 'sisu.xboxlive.com', 'auth.xboxlive.com']],
+  ['Mojang / MC 账号与会话', ['api.minecraftservices.com', 'sessionserver.mojang.com', 'authserver.mojang.com', 'api.mojang.com', 'launchermeta.mojang.com', 'piston-meta.mojang.com', 'piston-data.mojang.com']],
+  ['皮肤 / 披风与资源 CDN', ['textures.minecraft.net', 'resources.download.minecraft.net', 'libraries.minecraft.net', 'assets.mojang.com', 'snoop.minecraft.net']],
+  ['Realms 领域', ['pc.realms.minecraft.net', 'pocket.realms.minecraft.net', '*.realms.minecraft.net']],
+  ['Forge 与 Mod 源', ['files.minecraftforge.net', 'maven.minecraftforge.net', 'api.modrinth.com', 'cdn.modrinth.com', 'api.curseforge.com', 'edge.forgecdn.net']]
+];
 
 async function api(path, options = {}) {
   const headers = Object.assign({ 'X-MCNR-Token': token }, options.headers || {});
@@ -209,10 +248,34 @@ function setSaveState(text, isError) {
   el.style.color = isError ? 'var(--red)' : 'var(--muted)';
 }
 
+function formatBytes(value) {
+  const num = Number(value) || 0;
+  if (num >= 1048576) return (num / 1048576).toFixed(2) + ' MB';
+  if (num >= 1024) return (num / 1024).toFixed(1) + ' KB';
+  return num + ' B';
+}
+
+function formatSpeed(kbps) {
+  if (speedUnit === 'MB/s') return (kbps / 1024).toFixed(2) + ' MB/s，实际保存 ' + kbps + ' KB/s';
+  return kbps + ' KB/s';
+}
+
+function formatSpeedShort(kbps) {
+  if (kbps <= 0) return '不限速';
+  return speedUnit === 'MB/s' ? (kbps / 1024).toFixed(2) + ' MB/s' : kbps + ' KB/s';
+}
+
 function findOutbound(name, fallbackType) {
   if (!config.outbounds) config.outbounds = {};
   if (!config.outbounds[name]) config.outbounds[name] = { type: fallbackType, address: '' };
   return config.outbounds[name];
+}
+
+function outboundMode(outbound) {
+  const type = (outbound.type || 'direct').toLowerCase();
+  const address = (outbound.address || '').trim();
+  if (type === 'direct' || !address) return 'direct';
+  return 'socks5';
 }
 
 function render() {
@@ -220,18 +283,28 @@ function render() {
   document.getElementById('enabledText').textContent = enabled ? '开' : '关';
   document.getElementById('enabledSwitch').classList.toggle('on', enabled);
 
-  document.getElementById('gameSocks').value = findOutbound('game_socks5', 'socks5').address || '';
-  document.getElementById('downloadSocks').value = findOutbound('download_socks5', 'socks5').address || '';
+  const game = findOutbound('game_socks5', 'socks5');
+  const download = findOutbound('download_socks5', 'socks5');
+  const unified = outboundMode(game) === outboundMode(download) && (game.address || '').trim() === (download.address || '').trim();
+  document.getElementById('unifiedOutbound').checked = unified;
+  document.getElementById('downloadOutboundRow').style.display = unified ? 'none' : 'flex';
+  document.getElementById('gameType').value = outboundMode(game);
+  document.getElementById('downloadType').value = outboundMode(download);
+  document.getElementById('gameSocks').value = game.address || '';
+  document.getElementById('downloadSocks').value = download.address || '';
+  document.getElementById('gameSocks').disabled = outboundMode(game) === 'direct';
+  document.getElementById('downloadSocks').disabled = outboundMode(download) === 'direct';
 
   const qos = config.qos || {};
-  document.getElementById('p2Limit').value = qos.p2_limit_kbps_when_p0_active || 2048;
-  document.getElementById('p3Limit').value = qos.p3_limit_kbps_when_p0_active || 512;
-  document.getElementById('p2Val').textContent = document.getElementById('p2Limit').value;
-  document.getElementById('p3Val').textContent = document.getElementById('p3Limit').value;
+  const p2 = Number(qos.p2_limit_kbps_when_p0_active ?? 2048);
+  const p3 = Number(qos.p3_limit_kbps_when_p0_active ?? 512);
+  document.getElementById('p2Limit').value = p2;
+  document.getElementById('p3Limit').value = p3;
+  document.getElementById('p2Val').textContent = formatSpeedShort(p2);
+  document.getElementById('p3Val').textContent = formatSpeedShort(p3);
 
   renderServers();
-  const pistonRule = (config.rules || []).find(r => (r.domains || []).includes('piston-meta.mojang.com'));
-  document.getElementById('pistonRoute').value = pistonRule ? (pistonRule.outbound || 'game_socks5') : 'game_socks5';
+  renderDomains();
 }
 
 function renderServers() {
@@ -284,6 +357,76 @@ function renderServers() {
   }
 }
 
+function findDomainRule(domain) {
+  return (config.rules || []).find(rule => (rule.domains || []).includes(domain));
+}
+
+function domainOutbound(domain) {
+  const rule = findDomainRule(domain);
+  return rule ? ((rule.outbound || '').toLowerCase() === 'direct' ? 'direct' : 'proxy') : 'direct';
+}
+
+function setDomainOutbound(domain, mode) {
+  const outbound = mode === 'proxy' ? 'game_socks5' : 'direct';
+  let rule = findDomainRule(domain);
+  if (rule) {
+    rule.outbound = outbound;
+  } else {
+    config.rules.unshift({ name: '快捷域名分流 ' + domain, domains: [domain], priority: 'P1', outbound });
+  }
+}
+
+function renderDomains() {
+  const container = document.getElementById('domainGroups');
+  container.innerHTML = '';
+  for (const [groupName, domains] of DOMAIN_GROUPS) {
+    const group = document.createElement('div');
+    group.className = 'domain-group';
+    const head = document.createElement('div');
+    head.className = 'head';
+    const title = document.createElement('b');
+    title.textContent = groupName;
+    const allProxy = document.createElement('button');
+    allProxy.className = 'small';
+    allProxy.textContent = '整组走代理';
+    allProxy.onclick = () => {
+      domains.forEach(domain => setDomainOutbound(domain, 'proxy'));
+      setSaveState('未保存');
+      renderDomains();
+    };
+    const allDirect = document.createElement('button');
+    allDirect.className = 'small';
+    allDirect.textContent = '整组直连';
+    allDirect.onclick = () => {
+      domains.forEach(domain => setDomainOutbound(domain, 'direct'));
+      setSaveState('未保存');
+      renderDomains();
+    };
+    const actions = document.createElement('div');
+    actions.append(allProxy, allDirect);
+    head.append(title, actions);
+    group.appendChild(head);
+    for (const domain of domains) {
+      const item = document.createElement('div');
+      item.className = 'domain-item';
+      const name = document.createElement('code');
+      name.textContent = domain;
+      const mode = domainOutbound(domain);
+      const toggle = document.createElement('button');
+      toggle.className = 'small' + (mode === 'proxy' ? ' active' : '');
+      toggle.textContent = mode === 'proxy' ? '代理' : '直连';
+      toggle.onclick = () => {
+        setDomainOutbound(domain, mode === 'proxy' ? 'direct' : 'proxy');
+        setSaveState('未保存');
+        renderDomains();
+      };
+      item.append(name, toggle);
+      group.appendChild(item);
+    }
+    container.appendChild(group);
+  }
+}
+
 async function loadConfig() {
   const response = await api('/api/config');
   config = await response.json();
@@ -291,8 +434,20 @@ async function loadConfig() {
   if (!config.qos) config.qos = {};
   if (!config.server_overrides) config.server_overrides = {};
   if (!config.rules) config.rules = [];
+  if (!config.outbounds) config.outbounds = {};
   render();
   setSaveState('已加载');
+}
+
+function applyUnifiedOutbound() {
+  if (!document.getElementById('unifiedOutbound').checked) return;
+  const game = findOutbound('game_socks5', 'socks5');
+  const download = findOutbound('download_socks5', 'socks5');
+  download.address = game.address;
+  download.type = game.type;
+  document.getElementById('downloadSocks').value = download.address || '';
+  document.getElementById('downloadType').value = outboundMode(download);
+  document.getElementById('downloadOutboundRow').style.display = 'none';
 }
 
 document.getElementById('enabledSwitch').onclick = () => {
@@ -308,31 +463,79 @@ document.getElementById('addServer').onclick = () => {
   setSaveState('未保存');
   renderServers();
 };
-document.getElementById('p2Limit').oninput = (e) => {
-  config.qos.p2_limit_kbps_when_p0_active = Number(e.target.value);
-  document.getElementById('p2Val').textContent = e.target.value;
+document.getElementById('unifiedOutbound').onchange = (e) => {
+  document.getElementById('downloadOutboundRow').style.display = e.target.checked ? 'none' : 'flex';
+  if (e.target.checked) applyUnifiedOutbound();
+};
+document.getElementById('gameType').onchange = () => {
+  const outbound = findOutbound('game_socks5', 'socks5');
+  outbound.type = document.getElementById('gameType').value;
+  document.getElementById('gameSocks').disabled = outbound.type === 'direct';
+  applyUnifiedOutbound();
   setSaveState('未保存');
 };
-document.getElementById('p3Limit').oninput = (e) => {
-  config.qos.p3_limit_kbps_when_p0_active = Number(e.target.value);
-  document.getElementById('p3Val').textContent = e.target.value;
+document.getElementById('downloadType').onchange = () => {
+  const outbound = findOutbound('download_socks5', 'socks5');
+  outbound.type = document.getElementById('downloadType').value;
+  document.getElementById('downloadSocks').disabled = outbound.type === 'direct';
   setSaveState('未保存');
 };
-document.getElementById('pistonRoute').onchange = (e) => {
-  const outbound = e.target.value;
-  let rule = config.rules.find(r => (r.domains || []).includes('piston-meta.mojang.com'));
-  if (!rule) {
-    rule = { name: '元数据服务器快捷分流', domains: ['piston-meta.mojang.com'], priority: 'P1', outbound };
-    config.rules.unshift(rule);
-  } else {
-    rule.outbound = outbound;
+document.getElementById('gameSocks').oninput = (e) => {
+  const outbound = findOutbound('game_socks5', 'socks5');
+  outbound.address = e.target.value.trim();
+  applyUnifiedOutbound();
+  setSaveState('未保存');
+};
+document.getElementById('downloadSocks').oninput = (e) => {
+  findOutbound('download_socks5', 'socks5').address = e.target.value.trim();
+  setSaveState('未保存');
+};
+
+function updateSpeed(kbps) {
+  speedUnit = kbps ? speedUnit : 'KB/s';
+  for (const id of ['p2Limit', 'p3Limit']) {
+    const value = Number(document.getElementById(id).value);
+    document.getElementById(id === 'p2Limit' ? 'p2Val' : 'p3Val').textContent = formatSpeedShort(value);
   }
-  setSaveState('未保存');
-};
+}
+function bindSpeed(id, configKey, labelId) {
+  const range = document.getElementById(id);
+  const label = document.getElementById(labelId);
+  range.oninput = () => {
+    config.qos[configKey] = Number(range.value);
+    label.textContent = formatSpeedShort(Number(range.value));
+    setSaveState('未保存');
+  };
+  label.onclick = () => {
+    speedUnit = speedUnit === 'KB/s' ? 'MB/s' : 'KB/s';
+    label.textContent = formatSpeedShort(Number(range.value));
+  };
+}
+bindSpeed('p2Limit', 'p2_limit_kbps_when_p0_active', 'p2Val');
+bindSpeed('p3Limit', 'p3_limit_kbps_when_p0_active', 'p3Val');
+document.querySelectorAll('[data-step]').forEach(button => {
+  button.onclick = () => {
+    const [id, delta] = button.dataset.step.split(':');
+    const range = document.getElementById(id);
+    const next = Math.max(0, Math.min(16384, Number(range.value) + Number(delta)));
+    range.value = next;
+    range.dispatchEvent(new Event('input'));
+  };
+});
+document.getElementById('priorityLegend').onchange = () => setSaveState('提示');
 document.getElementById('saveBtn').onclick = async () => {
   try {
-    config.outbounds.game_socks5.address = document.getElementById('gameSocks').value.trim();
-    config.outbounds.download_socks5.address = document.getElementById('downloadSocks').value.trim();
+    const game = findOutbound('game_socks5', 'socks5');
+    const download = findOutbound('download_socks5', 'socks5');
+    game.type = document.getElementById('gameType').value;
+    game.address = game.type === 'direct' ? '' : document.getElementById('gameSocks').value.trim();
+    if (!document.getElementById('unifiedOutbound').checked) {
+      download.type = document.getElementById('downloadType').value;
+      download.address = download.type === 'direct' ? '' : document.getElementById('downloadSocks').value.trim();
+    } else {
+      download.type = game.type;
+      download.address = game.address;
+    }
     const response = await api('/api/config', { method: 'POST', body: JSON.stringify(config) });
     config = await response.json();
     render();
@@ -341,19 +544,75 @@ document.getElementById('saveBtn').onclick = async () => {
     setSaveState('保存失败：' + err.message, true);
   }
 };
-document.getElementById('refreshStats').onclick = async () => {
+
+function renderStats(stats) {
+  document.getElementById('cardP0').textContent = stats.active_p0;
+  document.getElementById('cardUp').textContent = formatBytes(stats.total_up_bytes);
+  document.getElementById('cardDown').textContent = formatBytes(stats.total_down_bytes);
+  const types = stats.traffic_types || {};
+  document.getElementById('cardTypes').textContent = Object.keys(types).length
+    ? Object.entries(types).map(([k, v]) => k + '×' + v).join(' · ')
+    : '-';
+  document.getElementById('statsSummary').textContent =
+    '活跃 P0：' + stats.active_p0 + ' · 上行 ' + formatBytes(stats.total_up_bytes) + ' · 下行 ' + formatBytes(stats.total_down_bytes);
+  document.getElementById('statsBox').textContent = JSON.stringify(stats, null, 2);
+  const tbody = document.getElementById('logRows');
+  tbody.innerHTML = '';
+  const logs = stats.logs || [];
+  if (!logs.length) {
+    const row = document.createElement('tr');
+    const cell = document.createElement('td');
+    cell.colSpan = 8;
+    cell.className = 'muted';
+    cell.textContent = '暂无连接日志';
+    row.appendChild(cell);
+    tbody.appendChild(row);
+    return;
+  }
+  for (const log of logs) {
+    const row = document.createElement('tr');
+    const time = new Date(log.timestamp_ms).toLocaleTimeString();
+    const mode = log.via_proxy ? '代理' : (String(log.outbound).toLowerCase() === 'reject' ? '拒绝' : '直连');
+    const modeClass = log.via_proxy ? 'proxy' : (mode === '拒绝' ? 'reject' : 'direct');
+    row.innerHTML =
+      '<td>' + time + '</td>' +
+      '<td>' + escapeHtml(log.target) + '</td>' +
+      '<td><span class="tag ' + modeClass + '">' + mode + '</span> ' + escapeHtml(log.outbound) + '</td>' +
+      '<td>' + escapeHtml(log.protocol) + '</td>' +
+      '<td>' + escapeHtml(log.priority) + '</td>' +
+      '<td><span class="tag ' + escapeHtml(log.status) + '">' + escapeHtml(log.status) + '</span></td>' +
+      '<td>' + formatBytes(log.up_bytes) + '</td>' +
+      '<td>' + formatBytes(log.down_bytes) + '</td>';
+    tbody.appendChild(row);
+  }
+}
+
+function escapeHtml(text) {
+  return String(text ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+}
+
+async function refreshStats() {
   try {
     const response = await api('/stats');
-    const stats = await response.json();
-    document.getElementById('statsSummary').textContent =
-      '活跃 P0：' + stats.active_p0 + ' · 上行 ' + stats.total_up_bytes + ' B · 下行 ' + stats.total_down_bytes + ' B';
-    document.getElementById('statsBox').textContent = JSON.stringify(stats, null, 2);
+    renderStats(await response.json());
   } catch (err) {
     document.getElementById('statsBox').textContent = '查询失败：' + err.message;
   }
+}
+document.getElementById('refreshStats').onclick = refreshStats;
+document.getElementById('clearLogs').onclick = async () => {
+  try {
+    await api('/api/logs/clear', { method: 'POST' });
+    refreshStats();
+  } catch (err) {
+    document.getElementById('statsBox').textContent = '清空日志失败：' + err.message;
+  }
 };
 
-loadConfig().catch(err => setSaveState('加载失败：' + err.message, true));
+loadConfig().then(refreshStats).catch(err => setSaveState('加载失败：' + err.message, true));
+setInterval(refreshStats, 2000);
 </script>
 </body>
 </html>

@@ -49,9 +49,11 @@ pub async fn handle(mut stream: TcpStream, router: Arc<Router>, peer: SocketAddr
                 mod_id: "unknown",
                 traffic_type: None,
                 protocol: "tcp",
+                inbound: "HTTP",
             })
             .await;
         if plan.is_reject() {
+            router.log_rejected(&plan);
             write_status(&mut stream, "403 Forbidden", "目标被本地规则阻断").await?;
             return Ok(());
         }
@@ -93,9 +95,11 @@ pub async fn handle(mut stream: TcpStream, router: Arc<Router>, peer: SocketAddr
                 mod_id: mod_id.as_str(),
                 traffic_type,
                 protocol: "tcp",
+                inbound: "HTTP",
             })
             .await;
         if plan.is_reject() {
+            router.log_rejected(&plan);
             write_status(&mut stream, "403 Forbidden", "目标被本地规则阻断").await?;
             return Ok(());
         }

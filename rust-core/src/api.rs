@@ -119,6 +119,10 @@ async fn handle(mut stream: TcpStream, router: Arc<Router>) -> std::io::Result<(
                 }
             }
         }
+        ("POST", "/api/logs/clear") => {
+            router.stats().clear_logs();
+            respond(&mut stream, 200, "{\"status\":\"cleared\"}").await?;
+        }
         ("POST", "/reload") => match router.reload().await {
             Ok(()) => respond(&mut stream, 200, "{\"status\":\"reloaded\"}").await?,
             Err(err) => {

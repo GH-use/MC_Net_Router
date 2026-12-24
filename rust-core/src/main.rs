@@ -248,6 +248,7 @@ async fn handle_mcnr(
         }
     };
     let protocol_name = if request.mode == MODE_UDP { "udp" } else { "tcp" };
+    let inbound_name = if request.mode == MODE_UDP { "UDP" } else { "TCP" };
 
     // 第一阶段（回 0x4D 0x00 之前）：仅按已知的 host / mod / protocol 预检明确 reject 规则
     let pre_plan = router
@@ -257,9 +258,11 @@ async fn handle_mcnr(
             mod_id: mod_id.as_str(),
             traffic_type: None,
             protocol: protocol_name,
+            inbound: inbound_name,
         })
         .await;
     if pre_plan.is_reject() {
+        router.log_rejected(&pre_plan);
         tracing::warn!("预检命中拒绝规则，阻断 {}:{}（对端 {peer}）", request.host, request.port);
         let _ = stream.write_all(&McnrStatus::RejectedByRule.frame()).await;
         return Ok(());
@@ -293,9 +296,11 @@ async fn handle_mcnr(
             mod_id: mod_id.as_str(),
             traffic_type: sniff.traffic_type.map(|kind| kind.as_str()),
             protocol: "tcp",
+            inbound: "TCP",
         })
         .await;
     if final_plan.is_reject() {
+        router.log_rejected(&final_plan);
         tracing::warn!(
             "二次决策命中拒绝规则，断开 {}:{}（对端 {peer}）",
             request.host,

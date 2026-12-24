@@ -1,10 +1,10 @@
 //! 路由决策、连接会话统计与双向转发调度。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dashmap::DashMap;
 use tokio::io::AsyncWriteExt;
@@ -26,27 +26,106 @@ pub struct ConnCounters {
     down_bytes: AtomicU64,
 }
 
-/// 会话守卫：析构时自动递减活跃连接数。
+/// 连接日志最大保留条数（纯内存环形缓冲，零磁盘文件）。
+pub const MAX_CONNECTION_LOGS: usize = 100;
+
+const LOG_STATUS_ACTIVE: u8 = 0;
+const LOG_STATUS_CLOSED: u8 = 1;
+const LOG_STATUS_REJECTED: u8 = 2;
+const LOG_STATUS_FAILED: u8 = 3;
+
+fn log_status_name(status: u8) -> &'static str {
+    match status {
+        LOG_STATUS_ACTIVE => "active",
+        LOG_STATUS_CLOSED => "closed",
+        LOG_STATUS_REJECTED => "rejected",
+        LOG_STATUS_FAILED => "failed",
+        _ => "unknown",
+    }
+}
+
+/// 单条连接日志条目：字节数由共享原子计数器实时更新，供面板实时刷新。
+pub struct ConnLogEntry {
+    pub id: u64,
+    pub timestamp_ms: u64,
+    pub target: String,
+    pub protocol: String,
+    pub mod_id: String,
+    pub traffic_type: String,
+    pub priority: String,
+    pub outbound: String,
+    pub via_proxy: bool,
+    status: AtomicU8,
+    pub up_bytes: AtomicU64,
+    pub down_bytes: AtomicU64,
+}
+
+impl ConnLogEntry {
+    fn set_status(&self, status: u8) {
+        self.status.store(status, Ordering::SeqCst);
+    }
+
+    fn status_name(&self) -> &'static str {
+        log_status_name(self.status.load(Ordering::SeqCst))
+    }
+}
+
+/// 会话守卫：析构时自动递减活跃连接数，并将连接日志状态置为 closed。
 pub struct ConnSession {
     counters: Arc<ConnCounters>,
     key: String,
+    log: Option<Arc<ConnLogEntry>>,
 }
 
 impl ConnSession {
     /// 累计上行字节。
     pub fn add_up(&self, bytes: u64) {
         self.counters.up_bytes.fetch_add(bytes, Ordering::Relaxed);
+        if let Some(log) = self.log.as_ref() {
+            log.up_bytes.fetch_add(bytes, Ordering::Relaxed);
+        }
     }
 
     /// 累计下行字节。
     pub fn add_down(&self, bytes: u64) {
         self.counters.down_bytes.fetch_add(bytes, Ordering::Relaxed);
+        if let Some(log) = self.log.as_ref() {
+            log.down_bytes.fetch_add(bytes, Ordering::Relaxed);
+        }
+    }
+
+    /// 上行实时字节计数目标（聚合统计 + 日志镜像）。
+    pub fn up_counter(&self) -> qos::ByteCounter<'_> {
+        qos::ByteCounter::new(
+            &self.counters.up_bytes,
+            self.log.as_ref().map(|log| &log.up_bytes),
+        )
+    }
+
+    /// 下行实时字节计数目标（聚合统计 + 日志镜像）。
+    pub fn down_counter(&self) -> qos::ByteCounter<'_> {
+        qos::ByteCounter::new(
+            &self.counters.down_bytes,
+            self.log.as_ref().map(|log| &log.down_bytes),
+        )
+    }
+
+    /// 标记连接失败（连接建立或转发失败时调用）。
+    pub fn mark_failed(&self) {
+        if let Some(log) = self.log.as_ref() {
+            log.set_status(LOG_STATUS_FAILED);
+        }
     }
 }
 
 impl Drop for ConnSession {
     fn drop(&mut self) {
         self.counters.active.fetch_sub(1, Ordering::SeqCst);
+        if let Some(log) = self.log.as_ref() {
+            if log.status.load(Ordering::SeqCst) == LOG_STATUS_ACTIVE {
+                log.set_status(LOG_STATUS_CLOSED);
+            }
+        }
         tracing::trace!(connection = %self.key, "连接会话结束");
     }
 }
@@ -56,11 +135,89 @@ impl Drop for ConnSession {
 pub struct Stats {
     conns: DashMap<String, Arc<ConnCounters>>,
     traffic: DashMap<String, u64>,
+    logs: StdMutex<VecDeque<Arc<ConnLogEntry>>>,
+    log_seq: AtomicU64,
 }
 
 impl Stats {
+    /// 写入一条连接日志（最多保留最新 100 条），返回共享条目供字节计数实时更新。
+    pub fn log_entry(
+        &self,
+        target: &str,
+        protocol: &str,
+        mod_id: &str,
+        traffic_type: &str,
+        priority: Priority,
+        outbound: &str,
+        via_proxy: bool,
+        status: u8,
+    ) -> Arc<ConnLogEntry> {
+        let id = self.log_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let timestamp_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|value| value.as_millis() as u64)
+            .unwrap_or(0);
+        let entry = Arc::new(ConnLogEntry {
+            id,
+            timestamp_ms,
+            target: target.to_string(),
+            protocol: protocol.to_string(),
+            mod_id: mod_id.to_string(),
+            traffic_type: traffic_type.to_string(),
+            priority: priority.as_str().to_string(),
+            outbound: outbound.to_string(),
+            via_proxy,
+            status: AtomicU8::new(status),
+            up_bytes: AtomicU64::new(0),
+            down_bytes: AtomicU64::new(0),
+        });
+        if let Ok(mut logs) = self.logs.lock() {
+            while logs.len() >= MAX_CONNECTION_LOGS {
+                logs.pop_front();
+            }
+            logs.push_back(Arc::clone(&entry));
+        }
+        entry
+    }
+
+    /// 记录一条被拒绝或失败的独立连接日志。
+    pub fn log_standalone(
+        &self,
+        target: &str,
+        protocol: &str,
+        mod_id: &str,
+        traffic_type: &str,
+        priority: Priority,
+        outbound: &str,
+        via_proxy: bool,
+        status: &str,
+    ) -> Arc<ConnLogEntry> {
+        let code = match status {
+            "rejected" => LOG_STATUS_REJECTED,
+            "failed" => LOG_STATUS_FAILED,
+            "closed" => LOG_STATUS_CLOSED,
+            _ => LOG_STATUS_ACTIVE,
+        };
+        self.log_entry(
+            target, protocol, mod_id, traffic_type, priority, outbound, via_proxy, code,
+        )
+    }
+
+    /// 清空全部内存连接日志。
+    pub fn clear_logs(&self) {
+        if let Ok(mut logs) = self.logs.lock() {
+            logs.clear();
+        }
+    }
+
     /// 开启一条会话并累加活跃计数。
-    pub fn open(&self, mod_id: &str, priority: Priority, outbound: &str) -> Arc<ConnSession> {
+    pub fn open(
+        &self,
+        mod_id: &str,
+        priority: Priority,
+        outbound: &str,
+        log: Option<Arc<ConnLogEntry>>,
+    ) -> Arc<ConnSession> {
         let key = format!("{mod_id}|{}|{outbound}", priority.as_str());
         let counters = {
             let entry = self
@@ -70,7 +227,7 @@ impl Stats {
             Arc::clone(entry.value())
         };
         counters.active.fetch_add(1, Ordering::SeqCst);
-        Arc::new(ConnSession { counters, key })
+        Arc::new(ConnSession { counters, key, log })
     }
 
     /// 记录一次流量类型判定。
@@ -106,12 +263,32 @@ impl Stats {
         for entry in self.traffic.iter() {
             traffic_types.insert(entry.key().clone(), serde_json::json!(*entry.value()));
         }
+        let mut logs = Vec::new();
+        if let Ok(guard) = self.logs.lock() {
+            for entry in guard.iter().rev() {
+                logs.push(serde_json::json!({
+                    "id": entry.id,
+                    "timestamp_ms": entry.timestamp_ms,
+                    "target": entry.target,
+                    "protocol": entry.protocol,
+                    "mod_id": entry.mod_id,
+                    "traffic_type": entry.traffic_type,
+                    "priority": entry.priority,
+                    "outbound": entry.outbound,
+                    "via_proxy": entry.via_proxy,
+                    "status": entry.status_name(),
+                    "up_bytes": entry.up_bytes.load(Ordering::Relaxed),
+                    "down_bytes": entry.down_bytes.load(Ordering::Relaxed),
+                }));
+            }
+        }
         serde_json::json!({
             "active_p0": active_p0,
             "total_up_bytes": total_up,
             "total_down_bytes": total_down,
             "connections": connections,
             "traffic_types": traffic_types,
+            "logs": logs,
         })
     }
 }
@@ -127,6 +304,12 @@ pub struct ConnectionPlan {
     pub outbound: String,
     /// 嗅探得到的流量类型。
     pub traffic_type: Option<TrafficType>,
+    /// 目标 `host:port`（用于连接日志展示）。
+    pub target: String,
+    /// 入站协议标签：TCP / UDP / SOCKS5 / HTTP。
+    pub log_protocol: String,
+    /// 是否实际走代理出站（直连或拒绝为 false）。
+    pub via_proxy: bool,
 }
 
 impl ConnectionPlan {
@@ -134,6 +317,32 @@ impl ConnectionPlan {
     pub fn is_reject(&self) -> bool {
         self.outbound.eq_ignore_ascii_case("reject")
     }
+
+    /// 日志展示的流量类型。
+    pub fn traffic_type_name(&self) -> &'static str {
+        match self.traffic_type {
+            Some(kind) => kind.as_str(),
+            None => "unknown",
+        }
+    }
+}
+
+/// 将配置中的出站名解析为实际生效出站：地址留空或 direct 类型统一视为 direct。
+fn effective_outbound(config: &Config, name: &str) -> String {
+    if name.is_empty() || name.eq_ignore_ascii_case("direct") {
+        return "direct".to_string();
+    }
+    if name.eq_ignore_ascii_case("reject") {
+        return "reject".to_string();
+    }
+    match config.outbounds.get(name) {
+        Some(outbound) if outbound.is_effective_direct() => "direct".to_string(),
+        _ => name.to_string(),
+    }
+}
+
+fn via_proxy_outbound(outbound: &str) -> bool {
+    !outbound.eq_ignore_ascii_case("direct") && !outbound.eq_ignore_ascii_case("reject")
 }
 
 struct P3State {
@@ -211,53 +420,75 @@ impl Router {
             ctx.mod_id.to_string()
         };
         let traffic_type = ctx.traffic_type.and_then(traffic_type_from_str);
+        let target = format!(
+            "{}:{}",
+            ctx.host.unwrap_or("unknown"),
+            ctx.port.unwrap_or(0)
+        );
+        let log_protocol = if ctx.inbound.is_empty() {
+            ctx.protocol.to_ascii_uppercase()
+        } else {
+            ctx.inbound.to_string()
+        };
+        let mut priority = Priority::P3;
+        let mut outbound = "direct".to_string();
         if !config.general.enabled {
-            return ConnectionPlan {
-                mod_id,
-                priority: Priority::P3,
-                outbound: "direct".to_string(),
-                traffic_type,
-            };
-        }
-        if let (Some(host), Some(port)) = (ctx.host, ctx.port) {
+            priority = Priority::P3;
+            outbound = "direct".to_string();
+        } else if let (Some(host), Some(port)) = (ctx.host, ctx.port) {
             match config.server_override(host, port) {
                 Some(ServerOverride::Proxy) => {
-                    return ConnectionPlan {
-                        mod_id,
-                        priority: Priority::P0,
-                        outbound: "game_socks5".to_string(),
-                        traffic_type,
-                    };
+                    priority = Priority::P0;
+                    outbound = "game_socks5".to_string();
                 }
                 Some(ServerOverride::Direct) => {
-                    return ConnectionPlan {
-                        mod_id,
-                        priority: Priority::P0,
-                        outbound: "direct".to_string(),
-                        traffic_type,
-                    };
+                    priority = Priority::P0;
+                    outbound = "direct".to_string();
                 }
-                None => {}
+                None => {
+                    if let Some(rule) = config.match_rule(ctx) {
+                        priority = rule.priority;
+                        outbound = if rule.outbound.is_empty() {
+                            "direct".to_string()
+                        } else {
+                            rule.outbound.clone()
+                        };
+                    }
+                }
             }
+        } else if let Some(rule) = config.match_rule(ctx) {
+            priority = rule.priority;
+            outbound = if rule.outbound.is_empty() {
+                "direct".to_string()
+            } else {
+                rule.outbound.clone()
+            };
         }
-        match config.match_rule(ctx) {
-            Some(rule) => ConnectionPlan {
-                mod_id,
-                priority: rule.priority,
-                outbound: if rule.outbound.is_empty() {
-                    "direct".to_string()
-                } else {
-                    rule.outbound.clone()
-                },
-                traffic_type,
-            },
-            None => ConnectionPlan {
-                mod_id,
-                priority: Priority::P3,
-                outbound: "direct".to_string(),
-                traffic_type,
-            },
+        let outbound = effective_outbound(&config, &outbound);
+        let via_proxy = via_proxy_outbound(&outbound);
+        ConnectionPlan {
+            mod_id,
+            priority,
+            outbound,
+            traffic_type,
+            target,
+            log_protocol,
+            via_proxy,
         }
+    }
+
+    /// 写入一条拒绝类连接日志。
+    pub fn log_rejected(&self, plan: &ConnectionPlan) -> Arc<ConnLogEntry> {
+        self.stats.log_standalone(
+            &plan.target,
+            &plan.log_protocol,
+            &plan.mod_id,
+            plan.traffic_type_name(),
+            plan.priority,
+            &plan.outbound,
+            false,
+            "rejected",
+        )
     }
 
     /// 读取当前配置快照（供本地控制接口返回完整 JSON）。
@@ -267,6 +498,7 @@ impl Router {
 
     /// 校验并原子写回新配置，随后立即热重载生效。
     pub async fn apply_config(&self, fresh: Config) -> Result<(), String> {
+        fresh.validate()?;
         let path = self.config_path.clone();
         fresh.save_atomic(&path)?;
         self.reload().await
@@ -342,7 +574,19 @@ impl Router {
         if let Some(kind) = plan.traffic_type {
             self.stats.record_traffic(kind.as_str());
         }
-        let session = self.stats.open(&plan.mod_id, plan.priority, &plan.outbound);
+        let log_entry = self.stats.log_entry(
+            &plan.target,
+            &plan.log_protocol,
+            &plan.mod_id,
+            plan.traffic_type_name(),
+            plan.priority,
+            &plan.outbound,
+            plan.via_proxy,
+            LOG_STATUS_ACTIVE,
+        );
+        let session = self
+            .stats
+            .open(&plan.mod_id, plan.priority, &plan.outbound, Some(log_entry));
         ProxyConnection {
             router: Arc::clone(self),
             plan,
@@ -368,7 +612,13 @@ impl ProxyConnection {
     /// 建立上游 TCP 连接并开启 `TCP_NODELAY`。
     pub async fn connect_tcp(&self, host: &str, port: u16) -> Result<TcpStream, OutboundError> {
         let transport = self.router.transport(&self.plan.outbound).await;
-        let stream = transport.connect_tcp(host, port).await?;
+        let stream = match transport.connect_tcp(host, port).await {
+            Ok(stream) => stream,
+            Err(err) => {
+                self.session.mark_failed();
+                return Err(err);
+            }
+        };
         if let Err(err) = qos::apply_tcp_nodelay(&stream) {
             tracing::debug!("设置 TCP_NODELAY 失败：{err}");
         }
@@ -378,7 +628,13 @@ impl ProxyConnection {
     /// 打开上游 UDP 通道。
     pub async fn open_udp(&self, host: &str, port: u16) -> Result<UdpChannel, OutboundError> {
         let transport = self.router.transport(&self.plan.outbound).await;
-        transport.open_udp(host, port).await
+        match transport.open_udp(host, port).await {
+            Ok(channel) => Ok(channel),
+            Err(err) => {
+                self.session.mark_failed();
+                Err(err)
+            }
+        }
     }
 
     /// 双向字节流转发；`early_c2s` / `early_s2c` 为已缓冲但尚未发出的首批字节。
@@ -414,19 +670,19 @@ impl ProxyConnection {
         let down_qos = Arc::clone(&qos);
         let client_to_upstream = tokio::spawn(async move {
             // 上行方向不参与让路限速，仅 P2/P3 的下行带宽需要为 P0 让路
-            let result = qos::copy_with_limit(client_reader, upstream_writer, None, priority).await;
-            if let Ok(bytes) = result {
-                up_session.add_up(bytes);
-            }
-            result
+            let counter = up_session.up_counter();
+            qos::copy_with_limit(client_reader, upstream_writer, None, priority, Some(counter)).await
         });
         let upstream_to_client = tokio::spawn(async move {
-            let result =
-                qos::copy_with_limit(upstream_reader, client_writer, Some(down_qos), priority).await;
-            if let Ok(bytes) = result {
-                down_session.add_down(bytes);
-            }
-            result
+            let counter = down_session.down_counter();
+            qos::copy_with_limit(
+                upstream_reader,
+                client_writer,
+                Some(down_qos),
+                priority,
+                Some(counter),
+            )
+            .await
         });
 
         let mut failure: Option<std::io::Error> = None;
@@ -573,7 +829,11 @@ fn build_transports(config: &Config) -> HashMap<String, Arc<dyn OutboundTranspor
     );
     table.insert("reject".to_string(), Arc::new(outbound::RejectOutbound));
     for (name, outbound_config) in config.outbounds.iter() {
-        table.insert(name.clone(), outbound::build(outbound_config));
+        if outbound_config.is_effective_direct() {
+            table.insert(name.clone(), Arc::new(outbound::direct::DirectOutbound));
+        } else {
+            table.insert(name.clone(), outbound::build(outbound_config));
+        }
     }
     table
 }

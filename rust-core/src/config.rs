@@ -123,6 +123,11 @@ impl Default for OutboundConfig {
 }
 
 impl OutboundConfig {
+    /// 是否按直连生效：类型为 direct，或地址留空（trim 后为空）。
+    pub fn is_effective_direct(&self) -> bool {
+        self.kind.eq_ignore_ascii_case("direct") || self.address.trim().is_empty()
+    }
+
     /// UDP 策略，缺省时按 `auto` 处理。
     pub fn udp_mode_or_default(&self) -> &str {
         if self.udp_mode.is_empty() {
@@ -224,6 +229,8 @@ pub struct MatchContext<'a> {
     pub traffic_type: Option<&'a str>,
     /// 传输层协议：`tcp` 或 `udp`。
     pub protocol: &'a str,
+    /// 入站协议标签：TCP / UDP / SOCKS5 / HTTP。
+    pub inbound: &'a str,
 }
 
 /// 判断域名是否命中模式：精确匹配或 `*.example.com` 通配匹配（大小写不敏感）。
@@ -284,6 +291,28 @@ impl Default for Config {
 }
 
 impl Config {
+    /// 校验出站配置：socks5 且地址非空时要求 `host:port` 合法；地址留空或 direct 视为直连放行。
+    pub fn validate(&self) -> Result<(), String> {
+        for (name, outbound) in self.outbounds.iter() {
+            let kind = outbound.kind.trim().to_ascii_lowercase();
+            if !matches!(kind.as_str(), "direct" | "socks5" | "reject") {
+                return Err(format!("出站 {name} 的 type 非法：{}", outbound.kind));
+            }
+            if kind == "socks5" {
+                let address = outbound.address.trim();
+                if !address.is_empty() {
+                    let (host, port) = address
+                        .rsplit_once(':')
+                        .ok_or_else(|| format!("出站 {name} 的 SOCKS5 地址缺少端口：{address}"))?;
+                    if host.trim().is_empty() || port.parse::<u16>().is_err() {
+                        return Err(format!("出站 {name} 的 SOCKS5 地址非法：{address}"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// 返回按书写顺序首条命中的规则；无命中时返回 `None`。
     pub fn match_rule(&self, ctx: &MatchContext<'_>) -> Option<&RuleConfig> {
         self.rules.iter().find(|rule| rule.matches(ctx))
@@ -520,6 +549,7 @@ mod tests {
             mod_id: "minecraft",
             traffic_type: None,
             protocol: "tcp",
+            inbound: "TCP",
         };
         let rule = config.match_rule(&ctx).expect("应命中遥测拒绝规则");
         assert_eq!(rule.outbound, "reject");
@@ -531,6 +561,7 @@ mod tests {
             mod_id: "some_mod",
             traffic_type: None,
             protocol: "tcp",
+            inbound: "TCP",
         };
         let rule2 = config.match_rule(&ctx2).expect("应命中默认兜底规则");
         assert_eq!(rule2.outbound, "direct");

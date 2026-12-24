@@ -180,6 +180,27 @@ impl QosManager {
     }
 }
 
+/// 实时字节计数目标：主计数器为聚合统计，镜像计数器为连接日志条目。
+pub struct ByteCounter<'a> {
+    primary: &'a AtomicU64,
+    mirror: Option<&'a AtomicU64>,
+}
+
+impl<'a> ByteCounter<'a> {
+    /// 创建双向计数目标。
+    pub fn new(primary: &'a AtomicU64, mirror: Option<&'a AtomicU64>) -> Self {
+        ByteCounter { primary, mirror }
+    }
+
+    /// 立即累加一块已写入的字节数。
+    pub fn add(&self, bytes: u64) {
+        self.primary.fetch_add(bytes, Ordering::Relaxed);
+        if let Some(mirror) = self.mirror {
+            mirror.fetch_add(bytes, Ordering::Relaxed);
+        }
+    }
+}
+
 /// 为 TCP 连接开启 `TCP_NODELAY`。
 ///
 /// 直接调用 tokio 原生接口，避免 `socket2::SockRef` 在 Windows 上的 trait 兼容问题。
@@ -195,6 +216,7 @@ pub async fn copy_with_limit<R, W>(
     mut writer: W,
     qos: Option<Arc<QosManager>>,
     priority: Priority,
+    counter: Option<ByteCounter<'_>>,
 ) -> io::Result<u64>
 where
     R: AsyncRead + Unpin,
@@ -216,6 +238,9 @@ where
         writer.write_all(&buf[..read]).await?;
         writer.flush().await?;
         total += read as u64;
+        if let Some(counter) = counter.as_ref() {
+            counter.add(read as u64);
+        }
     }
     let _ = writer.shutdown().await;
     Ok(total)
@@ -269,7 +294,7 @@ mod tests {
             let _ = client.write_all(&data).await;
         });
         let mut out = Vec::new();
-        let copied = copy_with_limit(server, &mut out, None, Priority::P2)
+        let copied = copy_with_limit(server, &mut out, None, Priority::P2, None)
             .await
             .expect("复制应成功");
         assert_eq!(copied, payload.len() as u64);
@@ -288,7 +313,7 @@ mod tests {
         });
         let started = Instant::now();
         let mut out = Vec::new();
-        let copied = copy_with_limit(server, &mut out, Some(manager), Priority::P2)
+        let copied = copy_with_limit(server, &mut out, Some(manager), Priority::P2, None)
             .await
             .expect("复制应成功");
         assert_eq!(copied, payload.len() as u64);

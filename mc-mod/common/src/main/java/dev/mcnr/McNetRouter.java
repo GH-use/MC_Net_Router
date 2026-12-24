@@ -1,5 +1,6 @@
 package dev.mcnr;
 
+import java.net.ProxySelector;
 import java.nio.file.Path;
 import java.util.Locale;
 
@@ -24,6 +25,7 @@ public final class McNetRouter {
     private final StackTagResolver tagResolver = new StackTagResolver();
     private volatile SidecarManager sidecarManager;
     private volatile RouterProxySelector proxySelector;
+    private volatile ProxySelector previousProxySelector;
     private volatile boolean initialized;
     private volatile boolean bypassAll;
 
@@ -75,8 +77,10 @@ public final class McNetRouter {
                         new TagHintClient(manager.getApiPort(), config.getTokenHex()),
                         tagResolver,
                         manager::isReady);
-                LOGGER.info("MC-Net-Router 初始化完成：proxy_port={} api_port={}",
-                        manager.getProxyPort(), manager.getApiPort());
+                this.previousProxySelector = ProxySelector.getDefault();
+                ProxySelector.setDefault(this.proxySelector);
+                LOGGER.info("已注册全局默认 ProxySelector：127.0.0.1:{}；MC-Net-Router 初始化完成：proxy_port={} api_port={}",
+                        manager.getProxyPort(), manager.getProxyPort(), manager.getApiPort());
             } else {
                 LOGGER.warn("Sidecar 未就绪，已按 Fail-Open 放行直连");
             }
@@ -153,6 +157,10 @@ public final class McNetRouter {
     public synchronized void shutdown() {
         RouterProxySelector selector = proxySelector;
         if (selector != null) {
+            if (ProxySelector.getDefault() == selector && previousProxySelector != null) {
+                ProxySelector.setDefault(previousProxySelector);
+            }
+            previousProxySelector = null;
             selector.close();
             proxySelector = null;
         }

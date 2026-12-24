@@ -878,3 +878,69 @@ p3_max_concurrent = 4\np0_cooldown_ms = 200\n\n\
     }
     assert!(reloaded, "修改 MCNR_CONFIG 后 2 秒监听任务应自动热重载");
 }
+
+// ---------------------------------------------------------------------------
+// 场景 9：出口地址置空走直连 + 长连接未断开前实时字节统计与连接日志
+// ---------------------------------------------------------------------------
+
+fn extract_json_u64_after(text: &str, anchor: &str, key: &str) -> Option<u64> {
+    let start = text.find(anchor)?;
+    let tail = &text[start..];
+    let key_index = tail.find(key)? + key.len();
+    let rest = tail[key_index..].trim_start_matches(':');
+    let digits: String = rest.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+    digits.parse::<u64>().ok()
+}
+
+#[test]
+fn scenario_9_empty_outbound_direct_and_realtime_stats_logs() {
+    let echo = spawn_echo_server();
+    let rules = "[[rules]]\nname = \"游戏直连出口\"\npriority = \"P0\"\noutbound = \"game_socks5\"\n";
+    let config = format!(
+        "[general]\nfail_open = true\nlog_level = \"warn\"\n\n\
+[rules_placeholder]\n\
+[outbounds.game_socks5]\ntype = \"socks5\"\naddress = \"\"\n\n{rules}"
+    )
+    .replace("[rules_placeholder]\n", "");
+    let sidecar = start_sidecar(&config);
+
+    let mut stream = connect_proxy(sidecar.proxy_port);
+    stream
+        .write_all(&build_mcnr_request(&sidecar.token, 0x01, "127.0.0.1", echo.port(), META))
+        .expect("写出 MCNR 请求失败");
+    assert_eq!(read_mcnr_status(&mut stream), [0x4D, 0x00], "空地址出口应按直连放行");
+
+    stream.write_all(b"live-stats").expect("写出实时统计测试数据");
+    assert_eq!(
+        read_exact_or_panic(&mut stream, 10),
+        b"live-stats".to_vec(),
+        "直连回显必须一致"
+    );
+    std::thread::sleep(Duration::from_millis(120));
+
+    let stats = api_request(sidecar.api_port, &sidecar.token, "GET", "/stats", "")
+        .expect("读取统计失败");
+    assert!(stats.contains("\"logs\":["), "统计应包含连接日志数组：{stats}");
+    let anchor = format!("\"target\":\"127.0.0.1:{}\"", echo.port());
+    assert!(stats.contains(&anchor), "连接日志应包含本次目标：{stats}");
+    assert!(stats.contains("\"via_proxy\":false"), "空地址出口日志应标记直连：{stats}");
+    assert!(stats.contains("\"outbound\":\"direct\""), "空地址出口日志应标记 direct：{stats}");
+    assert!(stats.contains("\"status\":\"active\""), "连接未断开前日志应为 active：{stats}");
+    let up = extract_json_u64_after(&stats, &anchor, "\"up_bytes\"").unwrap_or(0);
+    let down = extract_json_u64_after(&stats, &anchor, "\"down_bytes\"").unwrap_or(0);
+    assert!(up >= 10, "未断开前日志上行字节应实时累加，实际 {up}");
+    assert!(down >= 10, "未断开前日志下行字节应实时累加，实际 {down}");
+    assert!(
+        !stats.contains("\"total_up_bytes\":0"),
+        "总上行字节应实时增长：{stats}"
+    );
+
+    drop(stream);
+    std::thread::sleep(Duration::from_millis(120));
+    let stats_closed = api_request(sidecar.api_port, &sidecar.token, "GET", "/stats", "")
+        .expect("读取关闭后的统计失败");
+    assert!(
+        stats_closed.contains(&anchor),
+        "关闭后日志仍应保留：{stats_closed}"
+    );
+}

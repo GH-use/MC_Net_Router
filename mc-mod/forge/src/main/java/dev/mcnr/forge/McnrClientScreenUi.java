@@ -955,7 +955,7 @@ public final class McnrClientScreenUi {
                         field.setAccessible(true);
                         Object value = field.get(serverData);
                         if (value instanceof String && !((String) value).isBlank()) {
-                            return ((String) value).trim();
+                            return ((String) value).trim().toLowerCase(Locale.ROOT);
                         }
                     }
                 } catch (NoSuchFieldException ignored) {
@@ -982,7 +982,7 @@ public final class McnrClientScreenUi {
                     }
                     String text = ((String) value).trim();
                     if (!text.isEmpty() && (text.contains(".") || text.contains(":"))) {
-                        return text;
+                        return text.toLowerCase(Locale.ROOT);
                     }
                 } catch (ReflectiveOperationException | RuntimeException ignored) {
                     // 忽略单个字段读取失败

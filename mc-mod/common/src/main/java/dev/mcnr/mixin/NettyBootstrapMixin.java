@@ -31,7 +31,7 @@ public abstract class NettyBootstrapMixin {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(NettyBootstrapMixin.class);
 
-    @Inject(method = "doResolveAndConnect", at = @At("HEAD"), cancellable = true, remap = false)
+    @Inject(method = "doResolveAndConnect", at = @At("HEAD"), cancellable = true, require = 0, remap = false)
     private void mcnr$interceptDoResolveAndConnect(
             SocketAddress remoteAddress,
             SocketAddress localAddress,

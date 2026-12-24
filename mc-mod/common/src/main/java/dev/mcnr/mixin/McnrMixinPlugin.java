@@ -2,10 +2,15 @@ package dev.mcnr.mixin;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.MethodNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
@@ -31,12 +36,31 @@ public final class McnrMixinPlugin implements IMixinConfigPlugin {
     private static final String APACHE_HTTP_RESOURCE = "org/apache/http/client/HttpClient.class";
     /** Simple Voice Chat 客户端 UDP 套接字实现类资源（用于条件启用 UDP 隧道 Mixin）。 */
     private static final String SIMPLE_VOICE_CHAT_RESOURCE = OptionalVoiceChatMixins.SIMPLE_VOICE_CHAT_SOCKET_RESOURCE;
+    /** 客户端网络连接类资源（用于判断是否启用 ASM 连接调用点改写）。 */
+    private static final String CONNECTION_RESOURCE = "net/minecraft/network/Connection.class";
+    /** 客户端服务器列表 Ping 类资源。 */
+    private static final String SERVER_PINGER_RESOURCE =
+            "net/minecraft/client/multiplayer/ServerStatusPinger.class";
+    private static final String CONNECTION_TARGET = "net.minecraft.network.Connection";
+    private static final String SERVER_PINGER_TARGET = "net.minecraft.client.multiplayer.ServerStatusPinger";
+    private static final String BOOTSTRAP_OWNER = "io/netty/bootstrap/Bootstrap";
+    private static final String HOOK_OWNER = "dev/mcnr/net/NettyConnectHook";
+    private static final Set<String> CONNECT_DESCRIPTORS = new HashSet<>();
+    static {
+        CONNECT_DESCRIPTORS.add("(Ljava/net/SocketAddress;)Lio/netty/channel/ChannelFuture;");
+        CONNECT_DESCRIPTORS.add(
+                "(Ljava/net/SocketAddress;Ljava/net/SocketAddress;)Lio/netty/channel/ChannelFuture;");
+        CONNECT_DESCRIPTORS.add("(Ljava/lang/String;I)Lio/netty/channel/ChannelFuture;");
+        CONNECT_DESCRIPTORS.add("(Ljava/net/InetAddress;I)Lio/netty/channel/ChannelFuture;");
+    }
 
     private boolean legacyAuthlib;
     private boolean modernAuthlib;
     private boolean okHttpPresent;
     private boolean apacheHttpPresent;
     private boolean simpleVoiceChatPresent;
+    private boolean connectionClassPresent;
+    private boolean serverPingerClassPresent;
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -46,8 +70,11 @@ public final class McnrMixinPlugin implements IMixinConfigPlugin {
         okHttpPresent = hasResource(loader, OKHTTP_RESOURCE);
         apacheHttpPresent = hasResource(loader, APACHE_HTTP_RESOURCE);
         simpleVoiceChatPresent = hasResource(loader, SIMPLE_VOICE_CHAT_RESOURCE);
-        LOGGER.info("MCNR Mixin 环境探测：legacyAuthlib={} modernAuthlib={} okhttp={} apacheHttp={} simpleVoiceChat={}",
-                legacyAuthlib, modernAuthlib, okHttpPresent, apacheHttpPresent, simpleVoiceChatPresent);
+        connectionClassPresent = hasResource(loader, CONNECTION_RESOURCE);
+        serverPingerClassPresent = hasResource(loader, SERVER_PINGER_RESOURCE);
+        LOGGER.info("MCNR Mixin 环境探测：legacyAuthlib={} modernAuthlib={} okhttp={} apacheHttp={} simpleVoiceChat={} connection={} serverPinger={}",
+                legacyAuthlib, modernAuthlib, okHttpPresent, apacheHttpPresent, simpleVoiceChatPresent,
+                connectionClassPresent, serverPingerClassPresent);
     }
 
     @Override
@@ -73,6 +100,12 @@ public final class McnrMixinPlugin implements IMixinConfigPlugin {
         if ("SimpleVoiceChatUdpMixin".equals(simpleName)) {
             return simpleVoiceChatPresent;
         }
+        if ("McConnectionHookMixin".equals(simpleName)) {
+            return connectionClassPresent;
+        }
+        if ("McServerPingerHookMixin".equals(simpleName)) {
+            return serverPingerClassPresent;
+        }
         return true;
     }
 
@@ -93,7 +126,48 @@ public final class McnrMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
-        // 无后置处理
+        if (!CONNECTION_TARGET.equals(targetClassName) && !SERVER_PINGER_TARGET.equals(targetClassName)) {
+            return;
+        }
+        int rewritten = rewriteBootstrapConnectCalls(targetClass);
+        LOGGER.info("MCNR ASM 连接调用点改写完成：target={} rewritten={}", targetClassName, rewritten);
+    }
+
+    /** 将目标类中所有 `Bootstrap.connect` 调用点原地替换为 `NettyConnectHook.connect`（插入 Bootstrap 参数）。 */
+    static int rewriteBootstrapConnectCalls(ClassNode targetClass) {
+        int count = 0;
+        if (targetClass == null || targetClass.methods == null) {
+            return 0;
+        }
+        for (MethodNode method : targetClass.methods) {
+            for (AbstractInsnNode node = method.instructions.getFirst(); node != null; node = node.getNext()) {
+                if (!(node instanceof MethodInsnNode)) {
+                    continue;
+                }
+                MethodInsnNode call = (MethodInsnNode) node;
+                if (call.getOpcode() != Opcodes.INVOKEVIRTUAL) {
+                    continue;
+                }
+                if (!BOOTSTRAP_OWNER.equals(call.owner) || !"connect".equals(call.name)
+                        || !CONNECT_DESCRIPTORS.contains(call.desc)) {
+                    continue;
+                }
+                call.setOpcode(Opcodes.INVOKESTATIC);
+                call.owner = HOOK_OWNER;
+                call.name = "connect";
+                call.desc = insertBootstrapDescriptor(call.desc);
+                call.itf = false;
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static String insertBootstrapDescriptor(String original) {
+        if (original == null || !original.startsWith("(")) {
+            return original;
+        }
+        return "(Lio/netty/bootstrap/Bootstrap;" + original.substring(1);
     }
 
     private static boolean hasResource(ClassLoader loader, String path) {
