@@ -481,8 +481,6 @@ public final class McnrClientScreenUi {
                 LOGGER.warn("创建游戏内按钮失败：未匹配到有效构造入口（{}）", label);
             }
             return widget;
-        } catch (InvocationTargetException err) {
-            LOGGER.warn("创建游戏内按钮失败（{}）：{}", label, describeError(err));
         } catch (ReflectiveOperationException | RuntimeException err) {
             LOGGER.warn("创建游戏内按钮失败（{}）：{}", label, describeError(err));
         }
