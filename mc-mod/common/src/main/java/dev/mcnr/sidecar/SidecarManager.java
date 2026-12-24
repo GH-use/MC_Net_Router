@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -56,10 +58,13 @@ public final class SidecarManager {
     private volatile Process process;
     /** 强引用持有的 stdin 管道，防止 GC 提前关闭触发 Rust 侧 stdin EOF 自毁。 */
     private volatile OutputStream stdinStream;
+    /** 强引用持有的内核级 TCP /watchdog 持久连接。 */
+    private volatile Socket watchdogSocket;
     private volatile int proxyPort = -1;
     private volatile int apiPort = -1;
     private volatile State state = State.STOPPED;
     private volatile boolean shuttingDown;
+    private volatile boolean shutdownHookRegistered;
 
     public SidecarManager(SidecarConfig config) {
         this.config = config;
@@ -68,6 +73,29 @@ public final class SidecarManager {
             thread.setDaemon(true);
             return thread;
         });
+        registerShutdownHook();
+    }
+
+    private void registerShutdownHook() {
+        if (shutdownHookRegistered) {
+            return;
+        }
+        shutdownHookRegistered = true;
+        Runtime.getRuntime().addShutdownHook(new Thread(this::shutdownFromHook, "mcnr-sidecar-shutdown"));
+    }
+
+    /** JVM 关闭钩子：先断开看门狗与 stdin，再强制清理伴生进程，杜绝孤儿残留。 */
+    private void shutdownFromHook() {
+        try {
+            stop();
+        } catch (RuntimeException err) {
+            LOGGER.debug("ShutdownHook 清理 Sidecar 异常：{}", err.getMessage());
+        } finally {
+            Process child = process;
+            if (child != null && child.isAlive()) {
+                child.destroyForcibly();
+            }
+        }
     }
 
     /**
@@ -123,6 +151,12 @@ public final class SidecarManager {
             }
             this.proxyPort = parsedProxy;
             this.apiPort = parsedApi;
+            if (!connectWatchdog(parsedApi, config.getTokenHex())) {
+                LOGGER.warn("Sidecar /watchdog 保活连接建立失败，按 Fail-Open 放行直连");
+                cleanupProcess(child);
+                scheduleRestartIfNeeded();
+                return false;
+            }
             this.state = State.RUNNING;
             this.restartAttempt.set(0);
             startExitWatcher(child);
@@ -167,10 +201,11 @@ public final class SidecarManager {
         return process;
     }
 
-    /** 关闭 stdin 触发 Rust 侧自毁，并回收进程与调度器。 */
+    /** 关闭看门狗与 stdin 触发 Rust 侧自毁，并回收进程与调度器。 */
     public synchronized void stop() {
         shuttingDown = true;
         scheduler.shutdownNow();
+        closeWatchdog();
         OutputStream stdin = stdinStream;
         if (stdin != null) {
             try {
@@ -198,6 +233,67 @@ public final class SidecarManager {
         proxyPort = -1;
         apiPort = -1;
         state = State.STOPPED;
+    }
+
+    private void closeWatchdog() {
+        Socket socket = watchdogSocket;
+        watchdogSocket = null;
+        if (socket != null) {
+            try {
+                socket.close();
+            } catch (IOException err) {
+                LOGGER.debug("关闭看门狗连接失败（忽略）：{}", err.getMessage());
+            }
+        }
+    }
+
+    /** 建立 /watchdog 持久连接：连接断开或收到 RST 时 Rust 侧门无条件立即退出。 */
+    private boolean connectWatchdog(int apiPort, String tokenHex) {
+        Socket socket = new Socket();
+        try {
+            socket.connect(new InetSocketAddress("127.0.0.1", apiPort), 1000);
+            socket.setTcpNoDelay(true);
+            socket.setSoTimeout(2000);
+            OutputStream out = socket.getOutputStream();
+            String request = "GET /watchdog HTTP/1.1\r\nHost: 127.0.0.1\r\nX-MCNR-Token: "
+                    + tokenHex + "\r\nConnection: keep-alive\r\n\r\n";
+            out.write(request.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+            String statusLine = reader.readLine();
+            if (statusLine == null || !statusLine.contains(" 200 ")) {
+                LOGGER.warn("Sidecar /watchdog 握手响应非法：{}", statusLine);
+                try {
+                    socket.close();
+                } catch (IOException ignored) {
+                    // 忽略关闭异常
+                }
+                return false;
+            }
+            socket.setSoTimeout(0);
+            this.watchdogSocket = socket;
+            Thread drain = new Thread(() -> {
+                try {
+                    while (reader.read() != -1) {
+                        // 持续排空响应头与保活连接，只等待对端断开信号
+                    }
+                } catch (IOException ignored) {
+                    // 连接关闭或 RST 时结束读取
+                }
+            }, "mcnr-watchdog-reader");
+            drain.setDaemon(true);
+            drain.start();
+            return true;
+        } catch (IOException | RuntimeException err) {
+            LOGGER.warn("Sidecar /watchdog 连接失败：{}", err.getMessage());
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+                // 忽略关闭异常
+            }
+            return false;
+        }
     }
 
     private void startStderrPump(Process child) {
@@ -251,6 +347,7 @@ public final class SidecarManager {
                 if (shuttingDown || child != process) {
                     return;
                 }
+                closeWatchdog();
                 LOGGER.warn("Sidecar 进程异常退出（退出码 {}），按 Fail-Open 放行直连", code);
                 state = State.RESTARTING;
                 scheduleRestartIfNeeded();
@@ -263,6 +360,7 @@ public final class SidecarManager {
     }
 
     private void cleanupProcess(Process child) {
+        closeWatchdog();
         OutputStream stdin = stdinStream;
         if (stdin != null) {
             try {

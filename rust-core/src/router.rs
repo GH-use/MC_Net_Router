@@ -11,7 +11,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, OwnedSemaphorePermit, RwLock, Semaphore};
 
-use crate::config::{Config, MatchContext, Priority};
+use crate::config::{Config, MatchContext, Priority, ServerOverride};
 use crate::outbound::{self, OutboundError, OutboundTransport, UdpChannel};
 use crate::protocol::mcnr;
 use crate::protocol::sniffer::TrafficType;
@@ -202,7 +202,7 @@ impl Router {
         &self.p0
     }
 
-    /// 依据上下文匹配规则并生成连接计划；无命中时使用 P3 直连兜底。
+    /// 依据上下文匹配规则并生成连接计划；全局关闭与逐服覆盖优先于普通规则。
     pub async fn decide(&self, ctx: &MatchContext<'_>) -> ConnectionPlan {
         let config = self.config.read().await;
         let mod_id = if ctx.mod_id.is_empty() {
@@ -211,6 +211,35 @@ impl Router {
             ctx.mod_id.to_string()
         };
         let traffic_type = ctx.traffic_type.and_then(traffic_type_from_str);
+        if !config.general.enabled {
+            return ConnectionPlan {
+                mod_id,
+                priority: Priority::P3,
+                outbound: "direct".to_string(),
+                traffic_type,
+            };
+        }
+        if let (Some(host), Some(port)) = (ctx.host, ctx.port) {
+            match config.server_override(host, port) {
+                Some(ServerOverride::Proxy) => {
+                    return ConnectionPlan {
+                        mod_id,
+                        priority: Priority::P0,
+                        outbound: "game_socks5".to_string(),
+                        traffic_type,
+                    };
+                }
+                Some(ServerOverride::Direct) => {
+                    return ConnectionPlan {
+                        mod_id,
+                        priority: Priority::P0,
+                        outbound: "direct".to_string(),
+                        traffic_type,
+                    };
+                }
+                None => {}
+            }
+        }
         match config.match_rule(ctx) {
             Some(rule) => ConnectionPlan {
                 mod_id,
@@ -229,6 +258,18 @@ impl Router {
                 traffic_type,
             },
         }
+    }
+
+    /// 读取当前配置快照（供本地控制接口返回完整 JSON）。
+    pub async fn config_snapshot(&self) -> Config {
+        self.config.read().await.clone()
+    }
+
+    /// 校验并原子写回新配置，随后立即热重载生效。
+    pub async fn apply_config(&self, fresh: Config) -> Result<(), String> {
+        let path = self.config_path.clone();
+        fresh.save_atomic(&path)?;
+        self.reload().await
     }
 
     /// 取出指定名称的出站实现，未知名回退为直连。

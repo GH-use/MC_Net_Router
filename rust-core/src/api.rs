@@ -7,11 +7,13 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+use crate::config::Config;
 use crate::protocol::find_subsequence;
 use crate::router::Router;
 
 const MAX_HEAD_BYTES: usize = 8 * 1024;
-const MAX_BODY_BYTES: usize = 8 * 1024;
+const MAX_BODY_BYTES: usize = 64 * 1024;
+const WEB_UI_HTML: &str = include_str!("web_ui.html");
 
 /// 启动控制接口监听循环。
 pub async fn serve(listener: TcpListener, router: Arc<Router>) {
@@ -59,12 +61,19 @@ async fn handle(mut stream: TcpStream, router: Arc<Router>) -> std::io::Result<(
     };
 
     let token_hex = hex_encode(router.token());
-    match request.header("x-mcnr-token") {
-        Some(value) if value.trim().eq_ignore_ascii_case(&token_hex) => {}
-        _ => {
-            respond(&mut stream, 401, "{\"error\":\"unauthorized\"}").await?;
-            return Ok(());
-        }
+    let raw_path = request.path.as_str();
+    let is_ui_path = raw_path == "/ui" || raw_path.starts_with("/ui?");
+    let header_authorized = request
+        .header("x-mcnr-token")
+        .map(|value| value.trim().eq_ignore_ascii_case(&token_hex))
+        .unwrap_or(false);
+    let query_authorized = is_ui_path
+        && query_param(raw_path, "token")
+            .map(|value| value.eq_ignore_ascii_case(&token_hex))
+            .unwrap_or(false);
+    if !header_authorized && !query_authorized {
+        respond(&mut stream, 401, "{\"error\":\"unauthorized\"}").await?;
+        return Ok(());
     }
 
     if let Some(length) = request.header("content-length") {
@@ -117,9 +126,117 @@ async fn handle(mut stream: TcpStream, router: Arc<Router>) -> std::io::Result<(
                 respond(&mut stream, 500, &payload.to_string()).await?;
             }
         },
+        ("GET", "/watchdog") => {
+            let body = "{\"status\":\"ok\"}";
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).await?;
+            stream.write_all(body.as_bytes()).await?;
+            stream.flush().await?;
+            let mut buf = [0u8; 128];
+            loop {
+                match stream.read(&mut buf).await {
+                    Ok(0) => break,
+                    Ok(_) => continue,
+                    Err(_) => break,
+                }
+            }
+            tracing::warn!("看门狗连接已断开，伴生内核立即退出");
+            std::process::exit(0);
+        }
+        ("GET", "/ui") => {
+            respond_html(&mut stream, WEB_UI_HTML).await?;
+        }
+        ("GET", "/api/config") => {
+            let config = router.config_snapshot().await;
+            match serde_json::to_string(&config) {
+                Ok(payload) => respond(&mut stream, 200, &payload).await?,
+                Err(err) => {
+                    let payload = serde_json::json!({ "error": err.to_string() });
+                    respond(&mut stream, 500, &payload.to_string()).await?;
+                }
+            }
+        }
+        ("POST", "/api/config") => match serde_json::from_slice::<Config>(&body) {
+            Ok(config) => match router.apply_config(config).await {
+                Ok(()) => {
+                    let payload = router.config_snapshot().await;
+                    let text = serde_json::to_string(&payload)
+                        .unwrap_or_else(|_| "{\"status\":\"saved\"}".to_string());
+                    respond(&mut stream, 200, &text).await?;
+                }
+                Err(err) => {
+                    let payload = serde_json::json!({ "error": err });
+                    respond(&mut stream, 400, &payload.to_string()).await?;
+                }
+            },
+            Err(err) => {
+                let payload = serde_json::json!({ "error": format!("配置 JSON 非法：{err}") });
+                respond(&mut stream, 400, &payload.to_string()).await?;
+            }
+        },
+        ("POST", "/api/toggle") => match handle_toggle(&mut stream, &router, &body).await {
+            Ok(()) => {}
+            Err(message) => {
+                let payload = serde_json::json!({ "error": message });
+                respond(&mut stream, 400, &payload.to_string()).await?;
+            }
+        },
         _ => respond(&mut stream, 404, "{\"error\":\"not_found\"}").await?,
     }
     Ok(())
+}
+
+/// 处理 `/api/toggle`：支持全局开关与逐服模式切换，原子写回 TOML 并热重载。
+async fn handle_toggle(stream: &mut TcpStream, router: &Arc<Router>, body: &[u8]) -> Result<(), String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(body).map_err(|err| format!("请求 JSON 非法：{err}"))?;
+    let mut config = router.config_snapshot().await;
+    if let Some(enabled) = value.get("enabled").and_then(|item| item.as_bool()) {
+        config.general.enabled = enabled;
+    } else if let Some(server) = value.get("server").and_then(|item| item.as_str()) {
+        let mode = value
+            .get("mode")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let key = server.trim().trim_end_matches('.').to_ascii_lowercase();
+        if key.is_empty() {
+            return Err("server 不能为空".to_string());
+        }
+        match mode.as_str() {
+            "proxy" | "direct" => {
+                config.server_overrides.insert(key, mode);
+            }
+            "default" => {
+                config.server_overrides.remove(&key);
+            }
+            _ => return Err("mode 仅支持 proxy / direct / default".to_string()),
+        }
+    } else {
+        return Err("缺少 enabled 或 server/mode 字段".to_string());
+    }
+    router.apply_config(config).await?;
+    let payload = serde_json::json!({ "status": "ok" });
+    respond(stream, 200, &payload.to_string())
+        .await
+        .map_err(|err| format!("响应写入失败：{err}"))?;
+    Ok(())
+}
+
+fn query_param(raw_path: &str, key: &str) -> Option<String> {
+    let query = raw_path.split_once('?')?.1;
+    for pair in query.split('&') {
+        if let Some((name, value)) = pair.split_once('=') {
+            if name.eq_ignore_ascii_case(key) {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
 }
 
 #[derive(serde::Deserialize)]
@@ -183,6 +300,18 @@ fn parse_request(head: &[u8]) -> Option<ApiRequest> {
         path,
         headers,
     })
+}
+
+async fn respond_html(stream: &mut TcpStream, body: &str) -> std::io::Result<()> {
+    let payload = body.as_bytes();
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        payload.len()
+    );
+    stream.write_all(head.as_bytes()).await?;
+    stream.write_all(payload).await?;
+    stream.flush().await?;
+    Ok(())
 }
 
 async fn respond(stream: &mut TcpStream, code: u16, body: &str) -> std::io::Result<()> {

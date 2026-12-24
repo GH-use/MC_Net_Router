@@ -38,6 +38,7 @@ public final class McnrForgeMod {
         } else {
             McNetRouter.getInstance().init();
         }
+        McnrClientScreenUi.register();
     }
 
     /** 通过反射读取 FMLEnvironment.dist 判断是否为客户端环境；无法判定时按服务端处理以确保静默。 */

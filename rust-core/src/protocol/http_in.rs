@@ -45,6 +45,7 @@ pub async fn handle(mut stream: TcpStream, router: Arc<Router>, peer: SocketAddr
         let plan = router
             .decide(&MatchContext {
                 host: Some(request.host.as_str()),
+                port: Some(request.port),
                 mod_id: "unknown",
                 traffic_type: None,
                 protocol: "tcp",
@@ -88,6 +89,7 @@ pub async fn handle(mut stream: TcpStream, router: Arc<Router>, peer: SocketAddr
         let plan = router
             .decide(&MatchContext {
                 host: Some(request.host.as_str()),
+                port: Some(request.port),
                 mod_id: mod_id.as_str(),
                 traffic_type,
                 protocol: "tcp",

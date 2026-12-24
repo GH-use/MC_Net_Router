@@ -150,6 +150,31 @@ $env:MCNR_LOG_LEVEL = "debug"
 - 若语音无声音，确认 `[[rules]]` 中 `protocols = ["udp"]` 的规则与 `outbounds.game_socks5` 的 `udp_mode`
   配置正确；可在 `/stats` 的 `traffic_types` 与连接明细中确认 UDP 隧道是否命中。
 
+## 游戏内按钮与本地配置面板
+
+安装后无需手动编辑文件，可在游戏内直接管理分流：
+
+- **标题界面 / 暂停界面 / 多人游戏界面**右上角会出现 `路由: 开/关` 总开关按钮与 `高级设置` 按钮；每次窗口缩放或切换全屏都会按实时窗口宽高重新定位，不会错位。
+- **多人游戏界面**额外显示 `本服: 代理/直连/默认` 按钮，按当前选中的服务器地址循环切换并即时写回 `mc-net-router.toml` 的 `[server_overrides]`。
+- 点击 `高级设置` **不会直接弹出系统浏览器**，而是在界面内展开提示与三个按钮：
+  - `复制面板地址`：把 `http://127.0.0.1:<api_port>/ui?token=<token>` 写入剪贴板，并反馈 `已复制地址`；
+  - `在浏览器中打开`：仅在明确点击此按钮时调用 Windows `rundll32 url.dll,FileProtocolHandler` 打开默认浏览器；
+  - `收起`：隐藏展开区。
+- 本地 Web 配置面板（`GET /ui?token=<token>`，由伴生内核内嵌提供，不产生任何额外磁盘文件）支持：
+  - 切换全局总开关 `[general].enabled`；
+  - 修改上游 `game_socks5` / `download_socks5` 地址；
+  - 管理 `[server_overrides]` 逐服覆盖表（代理 / 直连 / 默认）；
+  - 快捷设置 `piston-meta.mojang.com` 等常用域名的代理或直连走向；
+  - 调整 P2 / P3 限速滑块并实时查看 `/stats`。
+
+## 自动热重载与进程零残留
+
+- 伴生内核每 2 秒检查 `MCNR_CONFIG` 的修改时间与大小，检测到变化即自动热重载并打印中文日志；解析失败时保留旧配置继续运行，不中断已有连接。
+- 通过三层保险彻底避免关闭游戏后 `mc-net-router-core.exe` 残留：
+  1. Java `ShutdownHook` 在 JVM 退出时主动关闭看门狗并强制清理伴生进程；
+  2. Rust `stdin` 看门狗读到 EOF（`Ok(0)`）或任意读取错误时立即退出；
+  3. Java 启动成功后维持一条持久 TCP `/watchdog` 连接，JVM 崩溃或被强杀时内核收到 FIN/RST，Rust 立即退出。
+
 ## 常见问题
 
 - **支持 NeoForge / Fabric 吗？** 不支持，当前仅提供 Forge 版本。

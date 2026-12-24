@@ -43,6 +43,13 @@ pub struct GeneralConfig {
     pub fail_open: bool,
     /// 日志级别：info / debug / warn。
     pub log_level: String,
+    /// 全局总开关：为 false 时所有转发直接走 direct 旁路。
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for GeneralConfig {
@@ -50,6 +57,7 @@ impl Default for GeneralConfig {
         GeneralConfig {
             fail_open: true,
             log_level: "info".to_string(),
+            enabled: true,
         }
     }
 }
@@ -208,6 +216,8 @@ impl RuleConfig {
 pub struct MatchContext<'a> {
     /// 目标域名或 IP（域名优先用于通配符匹配）。
     pub host: Option<&'a str>,
+    /// 目标端口，用于逐服覆盖表的 `host:port` 精确匹配。
+    pub port: Option<u16>,
     /// 发起流量的 modId。
     pub mod_id: &'a str,
     /// 协议嗅探得到的流量类型。
@@ -232,6 +242,15 @@ pub fn domain_matches(pattern: &str, host: &str) -> bool {
     pattern == host
 }
 
+/// 逐服覆盖结果：proxy 走游戏代理，direct 直接放行，default 继续按普通规则匹配。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerOverride {
+    /// 强制走游戏代理出站。
+    Proxy,
+    /// 强制直连。
+    Direct,
+}
+
 /// 顶层配置对象。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -244,6 +263,9 @@ pub struct Config {
     /// 出站表。
     #[serde(default)]
     pub outbounds: HashMap<String, OutboundConfig>,
+    /// 逐服覆盖表：键为小写服务器地址（可带端口），值为 proxy / direct / default。
+    #[serde(default)]
+    pub server_overrides: HashMap<String, String>,
     /// 规则表，按书写顺序首次命中生效。
     #[serde(default)]
     pub rules: Vec<RuleConfig>,
@@ -255,6 +277,7 @@ impl Default for Config {
             general: GeneralConfig::default(),
             qos: QosConfig::default(),
             outbounds: default_outbounds(),
+            server_overrides: HashMap::new(),
             rules: default_rules(),
         }
     }
@@ -266,9 +289,70 @@ impl Config {
         self.rules.iter().find(|rule| rule.matches(ctx))
     }
 
+    /// 查询逐服覆盖：优先匹配 `host:port`，其次匹配纯 `host`；`default` 或未配置返回 `None`。
+    pub fn server_override(&self, host: &str, port: u16) -> Option<ServerOverride> {
+        let normalized = host.trim().trim_end_matches('.').to_ascii_lowercase();
+        if normalized.is_empty() {
+            return None;
+        }
+        let with_port = format!("{normalized}:{port}");
+        for key in [with_port.as_str(), normalized.as_str()] {
+            if let Some(value) = self.server_overrides.get(key) {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    "proxy" => return Some(ServerOverride::Proxy),
+                    "direct" => return Some(ServerOverride::Direct),
+                    _ => continue,
+                }
+            }
+        }
+        None
+    }
+
     /// 序列化为 TOML 文本（用于首次启动时落盘默认配置）。
     pub fn to_toml_string(&self) -> Result<String, toml::ser::Error> {
         toml::to_string_pretty(self)
+    }
+
+    /// 原子写回配置文件：先写同目录临时文件并落盘，再替换目标文件。
+    pub fn save_atomic(&self, path: &Path) -> Result<(), String> {
+        let text = self
+            .to_toml_string()
+            .map_err(|err| format!("配置序列化失败：{err}"))?;
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|err| format!("配置目录创建失败：{err}"))?;
+            }
+        }
+        let file_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "mc-net-router.toml".to_string());
+        let temp_path = path.with_file_name(format!("{file_name}.{}.tmp", std::process::id()));
+        {
+            use std::io::Write;
+            let mut file = std::fs::File::create(&temp_path)
+                .map_err(|err| format!("配置临时文件创建失败：{err}"))?;
+            file.write_all(text.as_bytes())
+                .map_err(|err| format!("配置临时文件写入失败：{err}"))?;
+            file.flush()
+                .map_err(|err| format!("配置临时文件刷新失败：{err}"))?;
+            file.sync_all()
+                .map_err(|err| format!("配置临时文件落盘失败：{err}"))?;
+        }
+        if let Err(err) = std::fs::rename(&temp_path, path) {
+            // Windows 下目标存在时部分文件系统仍拒绝覆盖，退化为先移除再重命名
+            if path.exists() {
+                std::fs::remove_file(path)
+                    .map_err(|remove_err| format!("配置替换失败：{err}；移除旧文件失败：{remove_err}"))?;
+                std::fs::rename(&temp_path, path)
+                    .map_err(|retry_err| format!("配置替换失败：{retry_err}"))?;
+            } else {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(format!("配置替换失败：{err}"));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -432,6 +516,7 @@ mod tests {
         let config = Config::default();
         let ctx = MatchContext {
             host: Some("snoop.minecraft.net"),
+            port: Some(25565),
             mod_id: "minecraft",
             traffic_type: None,
             protocol: "tcp",
@@ -442,6 +527,7 @@ mod tests {
 
         let ctx2 = MatchContext {
             host: Some("unknown.example.com"),
+            port: Some(25565),
             mod_id: "some_mod",
             traffic_type: None,
             protocol: "tcp",

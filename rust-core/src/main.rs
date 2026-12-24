@@ -42,6 +42,7 @@ async fn main() {
 
     let config_path = config_path();
     let config = config::load_or_create(&config_path);
+    let watch_path = config_path.clone();
 
     let proxy_listener = match TcpListener::bind(("127.0.0.1", 0)).await {
         Ok(listener) => listener,
@@ -82,6 +83,7 @@ async fn main() {
     tracing::info!("伴生内核已就绪：proxy_port={proxy_port} api_port={api_port}");
 
     spawn_stdin_watchdog();
+    spawn_config_watcher(Arc::clone(&router), watch_path);
 
     let api_router = Arc::clone(&router);
     tokio::spawn(async move {
@@ -89,6 +91,35 @@ async fn main() {
     });
 
     accept_loop(proxy_listener, router).await;
+}
+
+/// 每 2 秒检查配置文件修改时间与大小，变化后自动热重载。
+fn spawn_config_watcher(router: Arc<Router>, path: PathBuf) {
+    tokio::spawn(async move {
+        let mut last = config_stamp(&path).await;
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let current = config_stamp(&path).await;
+            if current != last {
+                last = current;
+                match router.reload().await {
+                    Ok(()) => tracing::info!("检测到配置文件变化，已自动热重载：{}", path.display()),
+                    Err(err) => tracing::warn!("配置文件热重载失败（保留旧配置）：{err}"),
+                }
+            }
+        }
+    });
+}
+
+async fn config_stamp(path: &PathBuf) -> Option<(u64, u64)> {
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as u64;
+    Some((modified, meta.len()))
 }
 
 /// 初始化日志：全部输出到 stderr，级别由 `MCNR_LOG_LEVEL` 控制。
@@ -129,7 +160,7 @@ fn config_path() -> PathBuf {
     }
 }
 
-/// `stdin` 看门狗：父进程关闭管道后 1000ms 内退出，杜绝僵尸进程。
+/// `stdin` 看门狗：读到 `Ok(0)` 或任意 `Err(_)` 立即退出，杜绝僵尸进程。
 fn spawn_stdin_watchdog() {
     tokio::spawn(async move {
         let mut stdin = tokio::io::stdin();
@@ -137,18 +168,16 @@ fn spawn_stdin_watchdog() {
         loop {
             match stdin.read(&mut buf).await {
                 Ok(0) => {
-                    tracing::warn!("检测到 stdin EOF（父进程已退出），准备结束进程");
-                    break;
+                    tracing::warn!("检测到 stdin EOF（父进程已退出），立即结束进程");
+                    std::process::exit(0);
                 }
                 Ok(_) => continue,
                 Err(err) => {
-                    tracing::warn!("stdin 读取失败（{err}），准备结束进程");
-                    break;
+                    tracing::warn!("stdin 读取失败（{err}），立即结束进程");
+                    std::process::exit(0);
                 }
             }
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        std::process::exit(0);
     });
 }
 
@@ -224,6 +253,7 @@ async fn handle_mcnr(
     let pre_plan = router
         .decide(&MatchContext {
             host: Some(request.host.as_str()),
+            port: Some(request.port),
             mod_id: mod_id.as_str(),
             traffic_type: None,
             protocol: protocol_name,
@@ -259,6 +289,7 @@ async fn handle_mcnr(
     let final_plan = router
         .decide(&MatchContext {
             host: Some(request.host.as_str()),
+            port: Some(request.port),
             mod_id: mod_id.as_str(),
             traffic_type: sniff.traffic_type.map(|kind| kind.as_str()),
             protocol: "tcp",

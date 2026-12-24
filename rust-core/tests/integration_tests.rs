@@ -723,3 +723,158 @@ fn scenario_6_exit_after_stdin_close() {
         "关闭 stdin 后子进程必须在 1000ms 内退出"
     );
 }
+
+// ---------------------------------------------------------------------------
+// 场景 7：/watchdog 断开后伴生内核 1000ms 内自动退出
+// ---------------------------------------------------------------------------
+
+#[test]
+fn scenario_7_watchdog_disconnect_exits_process() {
+    let mut sidecar = start_sidecar(&base_config(""));
+    let mut stream = StdTcpStream::connect(("127.0.0.1", sidecar.api_port)).expect("连接控制接口失败");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("设置读超时失败");
+    let request = format!(
+        "GET /watchdog HTTP/1.1\r\nHost: 127.0.0.1\r\nX-MCNR-Token: {}\r\nConnection: keep-alive\r\n\r\n",
+        sidecar.token
+    );
+    stream.write_all(request.as_bytes()).expect("写入看门狗请求失败");
+    let mut head = [0u8; 128];
+    let read = stream.read(&mut head).expect("读取看门狗响应失败");
+    let response = String::from_utf8_lossy(&head[..read]);
+    assert!(
+        response.starts_with("HTTP/1.1 200"),
+        "看门狗接口应返回 200，实际：{response}"
+    );
+
+    // 主动关闭看门狗连接，模拟 javaw.exe 崩溃后内核收到 FIN/RST
+    drop(stream);
+    let started = Instant::now();
+    let mut exited = None;
+    while started.elapsed() < Duration::from_millis(1000) {
+        match sidecar.child.try_wait() {
+            Ok(Some(status)) => {
+                exited = Some(status);
+                break;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(err) => panic!("查询子进程状态失败：{err}"),
+        }
+    }
+    if exited.is_none() {
+        let _ = sidecar.child.kill();
+        let _ = sidecar.child.wait();
+    }
+    assert!(
+        exited.is_some(),
+        "关闭 /watchdog 连接后伴生内核必须在 1000ms 内退出"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 场景 8：内嵌 Web 配置页、/api/config、/api/toggle 与 2 秒文件热重载
+// ---------------------------------------------------------------------------
+
+fn http_get_without_token(port: u16, path: &str) -> Option<String> {
+    let mut stream = StdTcpStream::connect(("127.0.0.1", port)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+    let request = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).ok()?;
+    Some(response)
+}
+
+#[test]
+fn scenario_8_web_ui_config_toggle_and_file_hot_reload() {
+    let dir = temp_dir();
+    let config_path = dir.join("mc-net-router.toml");
+    std::fs::write(&config_path, base_config("")).expect("写入测试配置失败");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mc-net-router-core"))
+        .env("MCNR_TOKEN", TOKEN)
+        .env("MCNR_CONFIG", &config_path)
+        .env("MCNR_LOG_LEVEL", "warn")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("启动配置测试子进程失败");
+    let stdout = child.stdout.take().expect("子进程缺少 stdout");
+    let line = read_handshake(stdout).expect("未收到 stdout 握手行");
+    let api_port = json_field(&line, "api_port").expect("握手行缺少 api_port");
+    let _sidecar = Sidecar {
+        child,
+        proxy_port: 0,
+        api_port,
+        token: TOKEN.to_string(),
+    };
+
+    // /ui 允许通过 URL 查询参数 token 鉴权，并返回内嵌单页
+    let ui = http_get_without_token(api_port, &format!("/ui?token={TOKEN}")).expect("请求 /ui 失败");
+    assert!(ui.starts_with("HTTP/1.1 200"), "/ui 应返回 200：{ui}");
+    assert!(ui.contains("MC-NET-ROUTER"), "/ui 应返回内嵌配置面板页面");
+    assert!(ui.contains("text/html"), "/ui 应返回 HTML Content-Type");
+
+    // /ui 无有效令牌必须拒绝
+    let denied = http_get_without_token(api_port, "/ui?token=deadbeef").expect("请求 /ui 失败");
+    assert!(denied.starts_with("HTTP/1.1 401"), "错误令牌访问 /ui 应返回 401");
+
+    // GET /api/config 返回完整 JSON 视图
+    let body = api_request(api_port, TOKEN, "GET", "/api/config", "").expect("请求 /api/config 失败");
+    assert!(body.starts_with("HTTP/1.1 200"), "GET /api/config 应返回 200：{body}");
+    assert!(body.contains("\"enabled\":true"), "默认配置应包含 enabled=true");
+    assert!(body.contains("\"outbounds\""), "配置视图应包含出站表");
+    assert!(body.contains("\"rules\""), "配置视图应包含规则表");
+
+    // POST /api/toggle 关闭全局开关并验证自动写回
+    let toggled = api_request(
+        api_port,
+        TOKEN,
+        "POST",
+        "/api/toggle",
+        "{\"enabled\":false}",
+    )
+    .expect("请求 /api/toggle 失败");
+    assert!(toggled.starts_with("HTTP/1.1 200"), "全局开关接口应返回 200：{toggled}");
+    let after_toggle = api_request(api_port, TOKEN, "GET", "/api/config", "").expect("读取配置失败");
+    assert!(after_toggle.contains("\"enabled\":false"), "全局开关应已关闭：{after_toggle}");
+    let file_text = std::fs::read_to_string(&config_path).expect("读取写回配置文件失败");
+    assert!(file_text.contains("enabled = false"), "开关必须写回 TOML 文件");
+
+    // POST /api/toggle 写入逐服覆盖
+    let override_resp = api_request(
+        api_port,
+        TOKEN,
+        "POST",
+        "/api/toggle",
+        "{\"server\":\"MC.Example.COM:25565\",\"mode\":\"proxy\"}",
+    )
+    .expect("请求逐服切换失败");
+    assert!(override_resp.starts_with("HTTP/1.1 200"), "逐服开关接口应返回 200：{override_resp}");
+    let after_override = api_request(api_port, TOKEN, "GET", "/api/config", "").expect("读取配置失败");
+    assert!(
+        after_override.contains("mc.example.com:25565"),
+        "逐服覆盖键应小写归一化：{after_override}"
+    );
+
+    // 外部直接修改 TOML，等待 2 秒文件监听自动热重载
+    let next_text = "[general]\nfail_open = true\nlog_level = \"warn\"\nenabled = true\n\n\
+[qos]\np2_limit_kbps_when_p0_active = 1024\np3_limit_kbps_when_p0_active = 256\n\
+p3_max_concurrent = 4\np0_cooldown_ms = 200\n\n\
+[outbounds.direct]\ntype = \"direct\"\n\n\
+[server_overrides]\n\"hot.example.com\" = \"direct\"\n";
+    std::fs::write(&config_path, next_text).expect("写入热重载测试配置失败");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut reloaded = false;
+    while Instant::now() < deadline {
+        if let Some(resp) = api_request(api_port, TOKEN, "GET", "/api/config", "") {
+            if resp.contains("hot.example.com") && resp.contains("1024") {
+                reloaded = true;
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(reloaded, "修改 MCNR_CONFIG 后 2 秒监听任务应自动热重载");
+}
