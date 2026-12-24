@@ -1,8 +1,10 @@
 package dev.mcnr.forge;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
@@ -13,10 +15,12 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
@@ -27,8 +31,9 @@ import dev.mcnr.McNetRouter;
 
 /**
  * 客户端原生游戏内按钮 UI（零 net.minecraft.* import，全部反射适配）：
- * 监听 Forge ScreenEvent.Init.Post，按实时 width/height 相对锚点添加总开关、逐服开关与「高级设置」；
- * 每次窗口缩放/切换全屏重新定位，点击「高级设置」只展开提示与三按钮，绝不直接弹出浏览器。
+ * 监听 Forge ScreenEvent.Init.Post 与 MouseButtonReleased.Post，按实时 width/height 相对锚点添加
+ * 总开关、逐服开关与「高级设置」；每次窗口缩放/切换全屏重新定位，点击「高级设置」只展开提示与三按钮，
+ * 绝不直接弹出浏览器。
  */
 public final class McnrClientScreenUi {
 
@@ -36,6 +41,7 @@ public final class McnrClientScreenUi {
     private static final String COMPONENT_CLASS = "net.minecraft.network.chat.Component";
     private static final String BUTTON_CLASS = "net.minecraft.client.gui.components.Button";
     private static final String SCREEN_INIT_EVENT = "net.minecraftforge.client.event.ScreenEvent$Init$Post";
+    private static final String SCREEN_MOUSE_EVENT = "net.minecraftforge.client.event.ScreenEvent$MouseButtonReleased$Post";
     private static final int BUTTON_HEIGHT = 20;
     private static final int MARGIN = 6;
     private static final int GAP = 4;
@@ -45,16 +51,21 @@ public final class McnrClientScreenUi {
             .build();
     private static final Map<String, String> SERVER_MODES = new ConcurrentHashMap<>();
     private static final Map<Object, List<Object>> SCREEN_WIDGETS = new IdentityHashMap<>();
+    private static final Set<String> LOGGED_KINDS = ConcurrentHashMap.newKeySet();
 
     private static boolean registered;
     private static boolean expanded;
     private static boolean copiedFeedback;
+    private static boolean configSyncRequested;
     private static volatile boolean globalEnabled = true;
+    private static WeakReference<Object> currentScreen = new WeakReference<>(null);
+    private static Object currentInitEvent;
+    private static String lastSelectedServer = "";
 
     private McnrClientScreenUi() {
     }
 
-    /** 反射向 Forge 事件总线注册 ScreenEvent.Init.Post 监听器；失败只记录中文日志，不崩溃游戏。 */
+    /** 反射向 Forge 事件总线注册屏幕监听器；失败时展开 InvocationTargetException 真实原因。 */
     public static synchronized void register() {
         if (registered) {
             return;
@@ -63,46 +74,132 @@ public final class McnrClientScreenUi {
         try {
             ClassLoader loader = McnrClientScreenUi.class.getClassLoader();
             Class<?> forgeClass = Class.forName("net.minecraftforge.common.MinecraftForge", false, loader);
-            Field busField = forgeClass.getField("EVENT_BUS");
-            Object eventBus = busField.get(null);
-            Method addListener = null;
+            Object eventBus = forgeClass.getField("EVENT_BUS").get(null);
+            Class<?> priorityClass = Class.forName("net.minecraftforge.eventbus.api.EventPriority", false, loader);
+            Object normalPriority = priorityClass.getField("NORMAL").get(null);
+            boolean initOk = registerEvent(eventBus, normalPriority, SCREEN_INIT_EVENT, loader);
+            boolean mouseOk = registerEvent(eventBus, normalPriority, SCREEN_MOUSE_EVENT, loader);
+            if (initOk) {
+                LOGGER.info("已注册 Forge 游戏内按钮监听器：Init.Post={} MouseButtonReleased.Post={}", initOk, mouseOk);
+            } else {
+                LOGGER.warn("注册 Forge 游戏内按钮监听器失败：Init.Post 未注册成功，MouseButtonReleased.Post={}", mouseOk);
+            }
+        } catch (ReflectiveOperationException | RuntimeException err) {
+            LOGGER.warn("注册游戏内按钮 UI 失败（忽略）：{}", describeError(err));
+        }
+    }
+
+    private static boolean registerEvent(Object eventBus, Object normalPriority, String eventClassName, ClassLoader loader) {
+        try {
+            Class<?> eventClass = Class.forName(eventClassName, false, loader);
+            Consumer<Object> listener = McnrClientScreenUi::onEvent;
             for (Method method : eventBus.getClass().getMethods()) {
-                if (method.getName().equals("addListener") && method.getParameterCount() == 1
-                        && Consumer.class.isAssignableFrom(method.getParameterTypes()[0])) {
-                    addListener = method;
-                    break;
+                if (!method.getName().equals("addListener") || method.getParameterCount() != 4) {
+                    continue;
+                }
+                Class<?>[] params = method.getParameterTypes();
+                if (!params[0].isInstance(normalPriority) || params[1] != boolean.class
+                        || params[2] != Class.class || !Consumer.class.isAssignableFrom(params[3])) {
+                    continue;
+                }
+                try {
+                    method.setAccessible(true);
+                    method.invoke(eventBus, normalPriority, false, eventClass, listener);
+                    return true;
+                } catch (InvocationTargetException err) {
+                    LOGGER.warn("注册事件 {} 失败：{}", eventClassName, describeError(err));
+                } catch (ReflectiveOperationException | RuntimeException err) {
+                    LOGGER.warn("注册事件 {} 失败：{}", eventClassName, describeError(err));
                 }
             }
-            if (addListener == null) {
-                LOGGER.warn("未找到 Forge 事件总线 addListener 方法，游戏内按钮 UI 不可用");
-                return;
+            for (Method method : eventBus.getClass().getMethods()) {
+                if (!method.getName().equals("addListener") || method.getParameterCount() != 2) {
+                    continue;
+                }
+                Class<?>[] params = method.getParameterTypes();
+                if (params[0] != Class.class || !Consumer.class.isAssignableFrom(params[1])) {
+                    continue;
+                }
+                try {
+                    method.setAccessible(true);
+                    method.invoke(eventBus, eventClass, listener);
+                    return true;
+                } catch (InvocationTargetException err) {
+                    LOGGER.warn("注册事件 {} 失败：{}", eventClassName, describeError(err));
+                } catch (ReflectiveOperationException | RuntimeException err) {
+                    LOGGER.warn("注册事件 {} 失败：{}", eventClassName, describeError(err));
+                }
             }
-            Consumer<Object> listener = McnrClientScreenUi::onEvent;
-            addListener.invoke(eventBus, listener);
-            LOGGER.info("已注册 Forge ScreenEvent.Init.Post 游戏内按钮监听器");
         } catch (ReflectiveOperationException | RuntimeException err) {
-            LOGGER.warn("注册游戏内按钮 UI 失败（忽略）：{}", err.getMessage());
+            LOGGER.warn("加载或注册事件 {} 失败：{}", eventClassName, describeError(err));
         }
+        return false;
+    }
+
+    private static String describeError(Throwable err) {
+        if (err == null) {
+            return "未知异常";
+        }
+        if (err instanceof InvocationTargetException) {
+            Throwable target = ((InvocationTargetException) err).getTargetException();
+            if (target != null) {
+                String message = target.getMessage();
+                return target.getClass().getName() + ": " + (message == null ? "(无消息)" : message);
+            }
+        }
+        String message = err.getMessage();
+        return err.getClass().getName() + ": " + (message == null ? "(无消息)" : message);
     }
 
     private static void onEvent(Object event) {
         try {
             String eventName = event.getClass().getName();
-            if (!eventName.equals(SCREEN_INIT_EVENT) && !eventName.endsWith("ScreenEvent$Init$Post")) {
+            if (SCREEN_INIT_EVENT.equals(eventName) || eventName.endsWith("ScreenEvent$Init$Post")) {
+                Object screen = invokeNoArg(event, "getScreen");
+                if (screen == null) {
+                    return;
+                }
+                String kind = screenKind(screen);
+                if (kind == null) {
+                    return;
+                }
+                currentScreen = new WeakReference<>(screen);
+                currentInitEvent = event;
+                if ("multiplayer".equals(kind)) {
+                    String selected = readSelectedServer(screen);
+                    lastSelectedServer = selected == null ? "" : selected;
+                }
+                maybeSyncConfig();
+                rebuild(screen, kind, event);
                 return;
             }
-            Object screen = invokeNoArg(event, "getScreen");
-            if (screen == null) {
-                return;
+            if (SCREEN_MOUSE_EVENT.equals(eventName) || eventName.endsWith("ScreenEvent$MouseButtonReleased$Post")) {
+                Object screen = invokeNoArg(event, "getScreen");
+                if (screen == null) {
+                    return;
+                }
+                String kind = screenKind(screen);
+                if (!"multiplayer".equals(kind)) {
+                    return;
+                }
+                String selected = readSelectedServer(screen);
+                String normalized = selected == null ? "" : selected;
+                if (!normalized.equals(lastSelectedServer)) {
+                    lastSelectedServer = normalized;
+                    rebuild(screen, kind, eventForScreen(screen));
+                }
             }
-            String kind = screenKind(screen);
-            if (kind == null) {
-                return;
-            }
-            rebuild(screen, kind);
         } catch (RuntimeException err) {
-            LOGGER.debug("处理 ScreenEvent.Init.Post 失败（忽略）：{}", err.getMessage());
+            LOGGER.debug("处理屏幕事件失败（忽略）：{}", describeError(err));
         }
+    }
+
+    private static Object eventForScreen(Object screen) {
+        Object active = currentScreen.get();
+        if (active == screen && currentInitEvent != null) {
+            return currentInitEvent;
+        }
+        return null;
     }
 
     private static String screenKind(Object screen) {
@@ -121,8 +218,9 @@ public final class McnrClientScreenUi {
         return null;
     }
 
-    private static void rebuild(Object screen, String kind) {
-        removeAddedWidgets(screen);
+    private static void rebuild(Object screen, String kind, Object initEvent) {
+        final Object eventRef = initEvent != null ? initEvent : eventForScreen(screen);
+        removeAddedWidgets(screen, eventRef);
         Integer width = readIntField(screen, "width", "f_96543_");
         Integer height = readIntField(screen, "height", "f_96544_");
         if (width == null || height == null) {
@@ -137,40 +235,39 @@ public final class McnrClientScreenUi {
         Object advanced = createButton("高级设置", x, top, 92, BUTTON_HEIGHT, () -> {
             expanded = true;
             copiedFeedback = false;
-            rebuild(screen, kind);
+            rebuild(screen, kind, eventRef);
         });
-        addWidget(screen, advanced, widgets);
+        addWidget(screen, advanced, widgets, eventRef);
 
         x -= GAP + 92;
         Object toggle = createButton(globalEnabled ? "路由: 开" : "路由: 关", x, top, 92, BUTTON_HEIGHT, () -> {
             globalEnabled = !globalEnabled;
             sendToggle("{\"enabled\":" + globalEnabled + "}");
-            rebuild(screen, kind);
+            rebuild(screen, kind, eventRef);
         });
-        addWidget(screen, toggle, widgets);
+        addWidget(screen, toggle, widgets, eventRef);
 
         if ("multiplayer".equals(kind)) {
             String server = readSelectedServer(screen);
-            if (server != null) {
-                String mode = SERVER_MODES.getOrDefault(server, "default");
-                x -= GAP + 116;
-                Object serverButton = createButton("本服: " + modeLabel(mode), x, top, 116, BUTTON_HEIGHT, () -> {
-                    String latest = readSelectedServer(screen);
-                    if (latest == null) {
-                        return;
-                    }
-                    String current = SERVER_MODES.getOrDefault(latest, "default");
-                    String next = nextMode(current);
-                    if ("default".equals(next)) {
-                        SERVER_MODES.remove(latest);
-                    } else {
-                        SERVER_MODES.put(latest, next);
-                    }
-                    sendToggle("{\"server\":\"" + escapeJson(latest) + "\",\"mode\":\"" + next + "\"}");
-                    rebuild(screen, kind);
-                });
-                addWidget(screen, serverButton, widgets);
-            }
+            String mode = server == null ? "default" : SERVER_MODES.getOrDefault(server, "default");
+            String serverLabel = server == null ? "本服: 未选服" : "本服: " + modeLabel(mode);
+            x -= GAP + 116;
+            Object serverButton = createButton(serverLabel, x, top, 116, BUTTON_HEIGHT, () -> {
+                String latest = readSelectedServer(screen);
+                if (latest == null) {
+                    return;
+                }
+                String current = SERVER_MODES.getOrDefault(latest, "default");
+                String next = nextMode(current);
+                if ("default".equals(next)) {
+                    SERVER_MODES.remove(latest);
+                } else {
+                    SERVER_MODES.put(latest, next);
+                }
+                sendToggle("{\"server\":\"" + escapeJson(latest) + "\",\"mode\":\"" + next + "\"}");
+                rebuild(screen, kind, eventRef);
+            });
+            addWidget(screen, serverButton, widgets, eventRef);
         }
 
         if (expanded) {
@@ -178,42 +275,48 @@ public final class McnrClientScreenUi {
             int panelX = width - MARGIN - panelWidth;
             Object hint = createButton("高级配置面板通过本地浏览器打开，请选择操作",
                     panelX, top + BUTTON_HEIGHT + 6, panelWidth, BUTTON_HEIGHT, null);
-            addWidget(screen, hint, widgets);
+            addWidget(screen, hint, widgets, eventRef);
             int actionsY = top + BUTTON_HEIGHT * 2 + 10;
             int bx = panelX;
             Object copy = createButton(copiedFeedback ? "已复制地址" : "复制面板地址",
                     bx, actionsY, 112, BUTTON_HEIGHT, () -> {
                         if (copyToClipboard(panelUrl())) {
                             copiedFeedback = true;
-                            rebuild(screen, kind);
+                            rebuild(screen, kind, eventRef);
                         }
                     });
-            addWidget(screen, copy, widgets);
+            addWidget(screen, copy, widgets, eventRef);
             bx += GAP + 112;
             Object open = createButton("在浏览器中打开", bx, actionsY, 132, BUTTON_HEIGHT,
                     () -> openBrowser(panelUrl()));
-            addWidget(screen, open, widgets);
+            addWidget(screen, open, widgets, eventRef);
             bx += GAP + 132;
             Object collapse = createButton("收起", bx, actionsY, 72, BUTTON_HEIGHT, () -> {
                 expanded = false;
                 copiedFeedback = false;
-                rebuild(screen, kind);
+                rebuild(screen, kind, eventRef);
             });
-            addWidget(screen, collapse, widgets);
+            addWidget(screen, collapse, widgets, eventRef);
         }
         if (!widgets.isEmpty()) {
             SCREEN_WIDGETS.put(screen, widgets);
+            if (LOGGED_KINDS.add(kind)) {
+                LOGGER.info("已向 {} 界面注入 {} 个游戏内按钮控件", kind, widgets.size());
+            }
         }
     }
 
-    private static List<Object> addWidget(Object screen, Object widget, List<Object> collector) {
+    private static void addWidget(Object screen, Object widget, List<Object> collector, Object initEvent) {
         if (widget == null) {
-            return collector;
+            return;
         }
-        String[] names = {"addRenderableWidget", "m_142416_", "m_169065_"};
-        for (String name : names) {
-            for (Method method : screen.getClass().getMethods()) {
-                if (!method.getName().equals(name) || method.getParameterCount() != 1) {
+        if (initEvent != null && addViaEvent(initEvent, "addListener", widget)) {
+            collector.add(widget);
+            return;
+        }
+        for (Class<?> type = screen.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+            for (Method method : type.getDeclaredMethods()) {
+                if (!isWidgetAddMethod(method)) {
                     continue;
                 }
                 if (!method.getParameterTypes()[0].isInstance(widget)) {
@@ -223,59 +326,75 @@ public final class McnrClientScreenUi {
                     method.setAccessible(true);
                     method.invoke(screen, widget);
                     collector.add(widget);
-                    return collector;
+                    return;
+                } catch (InvocationTargetException err) {
+                    LOGGER.warn("添加游戏内按钮控件失败：{}", describeError(err));
                 } catch (ReflectiveOperationException | RuntimeException err) {
-                    LOGGER.debug("添加按钮控件失败（{}）：{}", name, err.getMessage());
+                    LOGGER.warn("添加游戏内按钮控件失败：{}", describeError(err));
                 }
             }
         }
-        for (Method method : screen.getClass().getMethods()) {
-            if (method.getParameterCount() != 1) {
+        LOGGER.warn("向界面添加按钮控件失败：未找到可用的 Screen 注入方法");
+    }
+
+    private static boolean isWidgetAddMethod(Method method) {
+        if (method.getParameterCount() != 1) {
+            return false;
+        }
+        String name = method.getName();
+        return name.equals("addRenderableWidget") || name.equals("m_142416_");
+    }
+
+    private static boolean isWidgetRemoveMethod(Method method) {
+        if (method.getParameterCount() != 1) {
+            return false;
+        }
+        String name = method.getName();
+        return name.equals("removeWidget") || name.equals("m_169411_");
+    }
+
+    private static boolean addViaEvent(Object event, String methodName, Object widget) {
+        for (Method method : event.getClass().getMethods()) {
+            if (!method.getName().equals(methodName) || method.getParameterCount() != 1) {
                 continue;
             }
-            Class<?> paramType = method.getParameterTypes()[0];
-            if (paramType == Object.class || !paramType.isInstance(widget)) {
-                continue;
-            }
-            String name = method.getName().toLowerCase(Locale.ROOT);
-            if (!name.contains("widget") && !method.getName().startsWith("m_")) {
+            if (!method.getParameterTypes()[0].isInstance(widget)) {
                 continue;
             }
             try {
                 method.setAccessible(true);
-                method.invoke(screen, widget);
-                collector.add(widget);
-                return collector;
-            } catch (ReflectiveOperationException | RuntimeException ignored) {
-                // 继续尝试其他候选方法
+                method.invoke(event, widget);
+                return true;
+            } catch (InvocationTargetException err) {
+                LOGGER.warn("通过事件 {} 操作控件失败：{}", methodName, describeError(err));
+            } catch (ReflectiveOperationException | RuntimeException err) {
+                LOGGER.warn("通过事件 {} 操作控件失败：{}", methodName, describeError(err));
             }
         }
-        LOGGER.debug("未能向当前界面添加按钮控件");
-        return collector;
+        return false;
     }
 
-    private static void removeAddedWidgets(Object screen) {
+    private static void removeAddedWidgets(Object screen, Object initEvent) {
         List<Object> widgets = SCREEN_WIDGETS.remove(screen);
         if (widgets == null || widgets.isEmpty()) {
             return;
         }
         for (Object widget : widgets) {
-            for (Method method : screen.getClass().getMethods()) {
-                if (method.getParameterCount() != 1 || !method.getParameterTypes()[0].isInstance(widget)) {
-                    continue;
+            if (initEvent != null && addViaEvent(initEvent, "removeListener", widget)) {
+                continue;
+            }
+            for (Class<?> type = screen.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+                for (Method method : type.getDeclaredMethods()) {
+                    if (!isWidgetRemoveMethod(method) || !method.getParameterTypes()[0].isInstance(widget)) {
+                        continue;
+                    }
+                    try {
+                        method.setAccessible(true);
+                        method.invoke(screen, widget);
+                    } catch (ReflectiveOperationException | RuntimeException ignored) {
+                        // 忽略移除失败
+                    }
                 }
-                String name = method.getName();
-                String lower = name.toLowerCase(Locale.ROOT);
-                if (!name.equals("removeWidget") && !name.equals("m_169411_") && !lower.contains("remove")) {
-                    continue;
-                }
-                try {
-                    method.setAccessible(true);
-                    method.invoke(screen, widget);
-                } catch (ReflectiveOperationException | RuntimeException ignored) {
-                    // 忽略移除失败
-                }
-                break;
             }
         }
     }
@@ -287,60 +406,175 @@ public final class McnrClientScreenUi {
             Class<?> buttonClass = Class.forName(BUTTON_CLASS, false, loader);
             Object component = createComponent(componentClass, label);
             if (component == null) {
+                LOGGER.warn("创建游戏内按钮失败：无法创建文本组件（{}）", label);
                 return null;
             }
             Class<?> onPressType = findOnPressType(buttonClass);
             Object onPress = null;
             if (onPressType != null) {
                 InvocationHandler handler = (proxy, method, args) -> {
-                    String name = method.getName();
-                    if (name.equals("onPress") || name.startsWith("m_")) {
-                        if (action != null) {
-                            action.run();
+                    if (method.getDeclaringClass() == Object.class) {
+                        String name = method.getName();
+                        if ("toString".equals(name)) {
+                            return "McnrButtonOnPress";
                         }
+                        if ("hashCode".equals(name)) {
+                            return System.identityHashCode(proxy);
+                        }
+                        if ("equals".equals(name)) {
+                            return args != null && args.length == 1 && proxy == args[0];
+                        }
+                        return null;
+                    }
+                    if (action != null) {
+                        action.run();
                     }
                     return null;
                 };
                 onPress = Proxy.newProxyInstance(loader, new Class<?>[] {onPressType}, handler);
             }
-            for (Method method : buttonClass.getMethods()) {
-                if (!Modifier.isStatic(method.getModifiers()) || !method.getName().equals("builder")
-                        || method.getParameterCount() != 2) {
-                    continue;
-                }
-                Class<?>[] params = method.getParameterTypes();
-                if (!params[0].isInstance(component) || (onPress != null && !params[1].isInstance(onPress))) {
-                    continue;
-                }
-                Object builder = method.invoke(null, component, onPress);
-                if (builder != null) {
-                    invokeBounds(builder, x, y, width, height);
-                    Object built = invokeNoArg(builder, "build");
-                    if (built != null) {
-                        return built;
-                    }
-                }
-            }
+            Object widget = null;
             if (onPress != null) {
-                for (Constructor<?> constructor : buttonClass.getConstructors()) {
-                    Class<?>[] params = constructor.getParameterTypes();
-                    if (params.length == 6 && params[0] == int.class && params[1] == int.class
-                            && params[2] == int.class && params[3] == int.class
-                            && params[4].isInstance(component) && params[5].isInstance(onPress)) {
-                        constructor.setAccessible(true);
-                        return constructor.newInstance(x, y, width, height, component, onPress);
+                for (Method method : buttonClass.getMethods()) {
+                    if (!isButtonBuilderMethod(method, component, buttonClass, onPressType)) {
+                        continue;
+                    }
+                    try {
+                        Object builder = method.invoke(null, component, onPress);
+                        if (builder != null) {
+                            Object bounded = invokeBuilderBounds(builder, x, y, width, height);
+                            if (bounded != null) {
+                                builder = bounded;
+                            }
+                            widget = invokeBuilderBuild(builder, buttonClass);
+                            if (widget != null) {
+                                break;
+                            }
+                        }
+                    } catch (InvocationTargetException err) {
+                        LOGGER.warn("调用游戏内按钮 builder 失败（{}）：{}", label, describeError(err));
+                    } catch (ReflectiveOperationException | RuntimeException err) {
+                        LOGGER.warn("调用游戏内按钮 builder 失败（{}）：{}", label, describeError(err));
+                    }
+                }
+                if (widget == null) {
+                    for (Constructor<?> constructor : buttonClass.getDeclaredConstructors()) {
+                        Class<?>[] params = constructor.getParameterTypes();
+                        if (params.length == 6 && params[0] == int.class && params[1] == int.class
+                                && params[2] == int.class && params[3] == int.class
+                                && params[4].isInstance(component) && params[5].isInstance(onPress)) {
+                            try {
+                                constructor.setAccessible(true);
+                                widget = constructor.newInstance(x, y, width, height, component, onPress);
+                                break;
+                            } catch (ReflectiveOperationException | RuntimeException err) {
+                                LOGGER.warn("通过构造器创建游戏内按钮失败（{}）：{}", label, describeError(err));
+                            }
+                        }
                     }
                 }
             }
+            if (widget != null && action == null) {
+                deactivateButton(widget);
+            }
+            if (widget == null) {
+                LOGGER.warn("创建游戏内按钮失败：未匹配到有效构造入口（{}）", label);
+            }
+            return widget;
+        } catch (InvocationTargetException err) {
+            LOGGER.warn("创建游戏内按钮失败（{}）：{}", label, describeError(err));
         } catch (ReflectiveOperationException | RuntimeException err) {
-            LOGGER.debug("创建游戏内按钮失败（忽略）：{}", err.getMessage());
+            LOGGER.warn("创建游戏内按钮失败（{}）：{}", label, describeError(err));
         }
         return null;
     }
 
+    private static boolean isButtonBuilderMethod(Method method, Object component, Class<?> buttonClass,
+            Class<?> onPressType) {
+        if (!Modifier.isStatic(method.getModifiers()) || method.getParameterCount() != 2) {
+            return false;
+        }
+        Class<?>[] params = method.getParameterTypes();
+        if (!params[0].isInstance(component)) {
+            return false;
+        }
+        if (onPressType == null || !params[1].isAssignableFrom(onPressType)) {
+            return false;
+        }
+        Class<?> returnType = method.getReturnType();
+        if (returnType == void.class || returnType == Object.class) {
+            return false;
+        }
+        return !buttonClass.isAssignableFrom(returnType);
+    }
+
+    private static Object invokeBuilderBounds(Object builder, int x, int y, int width, int height) {
+        for (Method method : builder.getClass().getMethods()) {
+            if (method.getParameterCount() != 4) {
+                continue;
+            }
+            Class<?>[] params = method.getParameterTypes();
+            if (params[0] != int.class || params[1] != int.class || params[2] != int.class || params[3] != int.class) {
+                continue;
+            }
+            Class<?> returnType = method.getReturnType();
+            if (returnType == void.class || !returnType.isAssignableFrom(builder.getClass())) {
+                continue;
+            }
+            try {
+                method.setAccessible(true);
+                Object result = method.invoke(builder, x, y, width, height);
+                return result != null ? result : builder;
+            } catch (ReflectiveOperationException | RuntimeException err) {
+                LOGGER.warn("设置游戏内按钮边界失败：{}", describeError(err));
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static Object invokeBuilderBuild(Object builder, Class<?> buttonClass) {
+        for (Method method : builder.getClass().getMethods()) {
+            if (method.getParameterCount() != 0) {
+                continue;
+            }
+            Class<?> returnType = method.getReturnType();
+            if (returnType == void.class || !buttonClass.isAssignableFrom(returnType)) {
+                continue;
+            }
+            try {
+                method.setAccessible(true);
+                return method.invoke(builder);
+            } catch (ReflectiveOperationException | RuntimeException err) {
+                LOGGER.warn("构建游戏内按钮失败：{}", describeError(err));
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static void deactivateButton(Object button) {
+        for (Class<?> type = button.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+            for (String name : new String[] {"active", "f_93623_"}) {
+                try {
+                    Field field = type.getDeclaredField(name);
+                    if (field.getType() == boolean.class) {
+                        field.setAccessible(true);
+                        field.setBoolean(button, false);
+                        return;
+                    }
+                } catch (NoSuchFieldException ignored) {
+                    // 继续尝试其他候选字段名
+                } catch (ReflectiveOperationException | RuntimeException ignored) {
+                    return;
+                }
+            }
+        }
+    }
+
     private static Object createComponent(Class<?> componentClass, String text) {
         try {
-            for (String name : new String[] {"literal", "m_237115_"}) {
+            for (String name : new String[] {"literal", "m_237113_"}) {
                 for (Method method : componentClass.getMethods()) {
                     if (!Modifier.isStatic(method.getModifiers()) || !method.getName().equals(name)
                             || method.getParameterCount() != 1 || method.getParameterTypes()[0] != String.class) {
@@ -362,7 +596,7 @@ public final class McnrClientScreenUi {
                 }
             }
         } catch (ReflectiveOperationException | RuntimeException err) {
-            LOGGER.debug("创建文本组件失败（忽略）：{}", err.getMessage());
+            LOGGER.warn("创建文本组件失败：{}", describeError(err));
         }
         return null;
     }
@@ -374,32 +608,29 @@ public final class McnrClientScreenUi {
                 return direct;
             }
         } catch (ClassNotFoundException ignored) {
-            // 继续拆包扫描
+            // 继续扫描按钮类内部接口
         }
         for (Class<?> nested : buttonClass.getDeclaredClasses()) {
-            if (nested.isInterface() && nested.getSimpleName().contains("OnPress")) {
+            if (!nested.isInterface()) {
+                continue;
+            }
+            int abstractCount = 0;
+            boolean buttonParam = false;
+            for (Method method : nested.getMethods()) {
+                if (!Modifier.isAbstract(method.getModifiers()) || Modifier.isStatic(method.getModifiers())) {
+                    continue;
+                }
+                abstractCount++;
+                if (method.getParameterCount() == 1
+                        && method.getParameterTypes()[0].isAssignableFrom(buttonClass)) {
+                    buttonParam = true;
+                }
+            }
+            if (abstractCount == 1 && buttonParam) {
                 return nested;
             }
         }
         return null;
-    }
-
-    private static void invokeBounds(Object builder, int x, int y, int width, int height) {
-        for (Method method : builder.getClass().getMethods()) {
-            if (!method.getName().equals("bounds") || method.getParameterCount() != 4) {
-                continue;
-            }
-            Class<?>[] params = method.getParameterTypes();
-            if (params[0] == int.class && params[1] == int.class && params[2] == int.class && params[3] == int.class) {
-                try {
-                    method.setAccessible(true);
-                    method.invoke(builder, x, y, width, height);
-                    return;
-                } catch (ReflectiveOperationException | RuntimeException err) {
-                    LOGGER.debug("设置按钮边界失败（忽略）：{}", err.getMessage());
-                }
-            }
-        }
     }
 
     private static Object invokeNoArg(Object target, String name) {
@@ -439,19 +670,17 @@ public final class McnrClientScreenUi {
     }
 
     private static String readSelectedServer(Object screen) {
-        Object selected = null;
+        Object selectionList = null;
         for (Class<?> type = screen.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
             for (Field field : type.getDeclaredFields()) {
-                String typeName = field.getType().getSimpleName();
-                String fieldName = field.getName();
-                if (typeName.contains("ServerData") || typeName.contains("ServerEntry")
-                        || fieldName.equals("selected") || fieldName.equals("selectedServer")
-                        || fieldName.equals("f_169758_")) {
+                Class<?> fieldType = field.getType();
+                if (inheritsTypeName(fieldType, "ServerSelectionList")
+                        || inheritsTypeName(fieldType, "AbstractSelectionList")) {
                     try {
                         field.setAccessible(true);
                         Object value = field.get(screen);
-                        if (value != null && !(value instanceof String)) {
-                            selected = value;
+                        if (value != null) {
+                            selectionList = value;
                             break;
                         }
                     } catch (ReflectiveOperationException | RuntimeException ignored) {
@@ -459,40 +688,128 @@ public final class McnrClientScreenUi {
                     }
                 }
             }
-            if (selected != null) {
+            if (selectionList != null) {
                 break;
             }
         }
-        if (selected == null) {
+        if (selectionList == null) {
             return null;
         }
-        String fallback = null;
-        for (Field field : selected.getClass().getDeclaredFields()) {
-            if (field.getType() != String.class) {
-                continue;
+        Object entry = null;
+        for (String name : new String[] {"getSelected", "m_93511_"}) {
+            Object value = invokeNoArg(selectionList, name);
+            if (value != null) {
+                entry = value;
+                break;
             }
-            try {
-                field.setAccessible(true);
-                Object value = field.get(selected);
-                if (!(value instanceof String)) {
-                    continue;
+        }
+        if (entry == null) {
+            for (Class<?> type = selectionList.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+                for (Field field : type.getDeclaredFields()) {
+                    String name = field.getName();
+                    if (!name.equals("selected") && !name.equals("f_93420_")
+                            && !field.getType().getSimpleName().contains("Entry")) {
+                        continue;
+                    }
+                    try {
+                        field.setAccessible(true);
+                        Object value = field.get(selectionList);
+                        if (value != null && !(value instanceof String)) {
+                            entry = value;
+                            break;
+                        }
+                    } catch (ReflectiveOperationException | RuntimeException ignored) {
+                        // 忽略单个字段读取失败
+                    }
                 }
-                String text = ((String) value).trim();
-                if (text.isEmpty()) {
+                if (entry != null) {
+                    break;
+                }
+            }
+        }
+        if (entry == null) {
+            return null;
+        }
+        Object serverData = entry;
+        if (!entry.getClass().getSimpleName().contains("ServerData")) {
+            Object nested = null;
+            for (Class<?> type = entry.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+                for (Field field : type.getDeclaredFields()) {
+                    if (!field.getType().getSimpleName().contains("ServerData")) {
+                        continue;
+                    }
+                    try {
+                        field.setAccessible(true);
+                        Object value = field.get(entry);
+                        if (value != null) {
+                            nested = value;
+                            break;
+                        }
+                    } catch (ReflectiveOperationException | RuntimeException ignored) {
+                        // 忽略单个字段读取失败
+                    }
+                }
+                if (nested != null) {
+                    break;
+                }
+            }
+            if (nested == null) {
+                return null;
+            }
+            serverData = nested;
+        }
+        for (String name : new String[] {"ip", "f_89908_"}) {
+            for (Class<?> type = serverData.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+                try {
+                    Field field = type.getDeclaredField(name);
+                    if (field.getType() == String.class) {
+                        field.setAccessible(true);
+                        Object value = field.get(serverData);
+                        if (value instanceof String && !((String) value).isBlank()) {
+                            return ((String) value).trim();
+                        }
+                    }
+                } catch (NoSuchFieldException ignored) {
+                    // 继续向父类与下一个候选名查找
+                } catch (ReflectiveOperationException | RuntimeException ignored) {
+                    // 忽略单个字段读取失败
+                }
+            }
+        }
+        for (Class<?> type = serverData.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+            for (Field field : type.getDeclaredFields()) {
+                if (field.getType() != String.class) {
                     continue;
                 }
                 String name = field.getName().toLowerCase(Locale.ROOT);
-                if (name.equals("ip") || name.contains("address") || name.contains("host")) {
-                    return text;
+                if (name.contains("name")) {
+                    continue;
                 }
-                if (fallback == null && (text.contains(".") || text.contains(":"))) {
-                    fallback = text;
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(serverData);
+                    if (!(value instanceof String)) {
+                        continue;
+                    }
+                    String text = ((String) value).trim();
+                    if (!text.isEmpty() && (text.contains(".") || text.contains(":"))) {
+                        return text;
+                    }
+                } catch (ReflectiveOperationException | RuntimeException ignored) {
+                    // 忽略单个字段读取失败
                 }
-            } catch (ReflectiveOperationException | RuntimeException ignored) {
-                // 忽略单个字段读取失败
             }
         }
-        return fallback;
+        return null;
+    }
+
+    private static boolean inheritsTypeName(Class<?> type, String fragment) {
+        for (Class<?> current = type; current != null && current != Object.class; current = current.getSuperclass()) {
+            if (current.getSimpleName().contains(fragment)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String modeLabel(String mode) {
@@ -542,7 +859,7 @@ public final class McnrClientScreenUi {
             method.invoke(null, handle, text);
             return true;
         } catch (ReflectiveOperationException | RuntimeException err) {
-            LOGGER.warn("复制面板地址失败：{}", err.getMessage());
+            LOGGER.warn("复制面板地址失败：{}", describeError(err));
             return false;
         }
     }
@@ -593,7 +910,7 @@ public final class McnrClientScreenUi {
                 }
             }
         } catch (ReflectiveOperationException | RuntimeException err) {
-            LOGGER.debug("获取 GLFW 窗口句柄失败：{}", err.getMessage());
+            LOGGER.warn("获取 GLFW 窗口句柄失败：{}", describeError(err));
         }
         return null;
     }
@@ -605,7 +922,7 @@ public final class McnrClientScreenUi {
         try {
             new ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", url).start();
         } catch (Exception err) {
-            LOGGER.warn("启动系统浏览器失败：{}", err.getMessage());
+            LOGGER.warn("启动系统浏览器失败：{}", describeError(err));
         }
     }
 
@@ -631,6 +948,146 @@ public final class McnrClientScreenUi {
         }, "mcnr-ui-toggle");
         thread.setDaemon(true);
         thread.start();
+    }
+
+    private static void maybeSyncConfig() {
+        if (configSyncRequested) {
+            return;
+        }
+        McNetRouter router = McNetRouter.getInstance();
+        int apiPort = router.apiPort();
+        String token = router.tokenHex();
+        if (apiPort <= 0 || token == null || token.isEmpty()) {
+            return;
+        }
+        configSyncRequested = true;
+        Thread thread = new Thread(() -> {
+            try {
+                HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + apiPort + "/api/config"))
+                        .timeout(Duration.ofSeconds(2))
+                        .header("X-MCNR-Token", token)
+                        .GET()
+                        .build();
+                HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (response.statusCode() == 200) {
+                    applyConfigJson(response.body());
+                }
+            } catch (Exception ignored) {
+                // 配置同步失败时静默忽略，不打扰游戏界面
+            }
+        }, "mcnr-ui-config-sync");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private static void applyConfigJson(String json) {
+        if (json == null) {
+            return;
+        }
+        int enabledIndex = json.indexOf("\"enabled\"");
+        if (enabledIndex >= 0) {
+            int colon = json.indexOf(':', enabledIndex + 9);
+            if (colon >= 0) {
+                int cursor = colon + 1;
+                while (cursor < json.length() && Character.isWhitespace(json.charAt(cursor))) {
+                    cursor++;
+                }
+                if (json.startsWith("true", cursor)) {
+                    globalEnabled = true;
+                } else if (json.startsWith("false", cursor)) {
+                    globalEnabled = false;
+                }
+            }
+        }
+        Map<String, String> overrides = parseServerOverrides(json);
+        if (overrides != null) {
+            SERVER_MODES.clear();
+            SERVER_MODES.putAll(overrides);
+        }
+    }
+
+    private static Map<String, String> parseServerOverrides(String json) {
+        int keyIndex = json.indexOf("\"server_overrides\"");
+        if (keyIndex < 0) {
+            return null;
+        }
+        int brace = json.indexOf('{', keyIndex);
+        if (brace < 0) {
+            return null;
+        }
+        int end = findMatchingBrace(json, brace);
+        if (end < 0) {
+            return null;
+        }
+        Map<String, String> result = new HashMap<>();
+        int cursor = brace + 1;
+        while (cursor < end) {
+            int keyStart = json.indexOf('"', cursor);
+            if (keyStart < 0 || keyStart >= end) {
+                break;
+            }
+            int keyEnd = findStringEnd(json, keyStart + 1, end);
+            if (keyEnd < 0) {
+                break;
+            }
+            String key = json.substring(keyStart + 1, keyEnd);
+            int colon = json.indexOf(':', keyEnd + 1);
+            if (colon < 0 || colon >= end) {
+                break;
+            }
+            int valueStart = json.indexOf('"', colon + 1);
+            if (valueStart < 0 || valueStart >= end) {
+                break;
+            }
+            int valueEnd = findStringEnd(json, valueStart + 1, end);
+            if (valueEnd < 0) {
+                break;
+            }
+            String value = json.substring(valueStart + 1, valueEnd).toLowerCase(Locale.ROOT);
+            if (!key.isBlank() && ("proxy".equals(value) || "direct".equals(value))) {
+                result.put(key.trim().toLowerCase(Locale.ROOT), value);
+            }
+            cursor = valueEnd + 1;
+        }
+        return result;
+    }
+
+    private static int findMatchingBrace(String json, int openIndex) {
+        int depth = 0;
+        boolean inString = false;
+        for (int index = openIndex; index < json.length(); index++) {
+            char ch = json.charAt(index);
+            if (ch == '"' && (index == 0 || json.charAt(index - 1) != '\\')) {
+                inString = !inString;
+                continue;
+            }
+            if (inString) {
+                continue;
+            }
+            if (ch == '{') {
+                depth++;
+            } else if (ch == '}') {
+                depth--;
+                if (depth == 0) {
+                    return index;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static int findStringEnd(String json, int start, int limit) {
+        for (int index = start; index < limit; index++) {
+            char ch = json.charAt(index);
+            if (ch == '\\') {
+                index++;
+                continue;
+            }
+            if (ch == '"') {
+                return index;
+            }
+        }
+        return -1;
     }
 
     private static String escapeJson(String value) {
