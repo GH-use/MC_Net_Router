@@ -113,18 +113,10 @@ public final class NettyConnectHook {
         });
     }
 
-    /** 从 InetAddress 提取主机名：优先截取 toString() 中 '/' 前的非空主机名，避免反向 DNS 阻塞。 */
+    /** 从 InetAddress 提取连接目标：统一使用原始 IP，避免 JVM 反向 DNS 将 IP 污染为运营商 PTR 域名。 */
     public static String hostNameFor(InetAddress inetHost) {
         if (inetHost == null) {
             return "";
-        }
-        String text = inetHost.toString();
-        int slash = text.indexOf('/');
-        if (slash > 0) {
-            String name = text.substring(0, slash).trim();
-            if (!name.isEmpty()) {
-                return name;
-            }
         }
         return inetHost.getHostAddress();
     }
@@ -214,7 +206,12 @@ public final class NettyConnectHook {
             return null;
         }
         InetSocketAddress target = (InetSocketAddress) remoteAddress;
-        return new HostPort(target.getHostString(), target.getPort());
+        if (target.isUnresolved()) {
+            return new HostPort(target.getHostString(), target.getPort());
+        }
+        InetAddress address = target.getAddress();
+        String host = address == null ? target.getHostString() : address.getHostAddress();
+        return new HostPort(host, target.getPort());
     }
 
     private static ChannelHandler readBootstrapHandler(Bootstrap bootstrap) {

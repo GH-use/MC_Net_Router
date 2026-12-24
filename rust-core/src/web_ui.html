@@ -202,6 +202,7 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 10px; }
     <div class="row">
       <button id="refreshStats">刷新统计</button>
       <button id="clearLogs">清空日志</button>
+      <button id="copyDiag">复制诊断(AI极简)</button>
       <span id="statsSummary" class="badge"></span>
     </div>
     <div class="logwrap">
@@ -221,6 +222,7 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 10px; }
 <script>
 const token = new URLSearchParams(location.search).get('token') || '';
 let config = null;
+let latestStats = null;
 let speedUnit = 'KB/s';
 
 const DOMAIN_GROUPS = [
@@ -546,6 +548,7 @@ document.getElementById('saveBtn').onclick = async () => {
 };
 
 function renderStats(stats) {
+  latestStats = stats;
   document.getElementById('cardP0').textContent = stats.active_p0;
   document.getElementById('cardUp').textContent = formatBytes(stats.total_up_bytes);
   document.getElementById('cardDown').textContent = formatBytes(stats.total_down_bytes);
@@ -601,7 +604,111 @@ async function refreshStats() {
     document.getElementById('statsBox').textContent = '查询失败：' + err.message;
   }
 }
+function pad2(num) {
+  return String(num).padStart(2, '0');
+}
+
+function formatClock(timestampMs) {
+  const date = new Date(timestampMs);
+  return pad2(date.getHours()) + ':' + pad2(date.getMinutes()) + ':' + pad2(date.getSeconds());
+}
+
+function formatStamp(date) {
+  return date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate())
+    + ' ' + pad2(date.getHours()) + ':' + pad2(date.getMinutes()) + ':' + pad2(date.getSeconds());
+}
+
+function compactRuleCond(rule) {
+  const parts = [];
+  if ((rule.domains || []).length) parts.push('d=' + rule.domains.join(','));
+  if ((rule.mods || []).length) parts.push('m=' + rule.mods.join(','));
+  if ((rule.traffic_types || []).length) parts.push('t=' + rule.traffic_types.join(','));
+  if ((rule.protocols || []).length) parts.push('p=' + rule.protocols.join(','));
+  return parts.length ? parts.join('&') : '*';
+}
+
+function buildDiagnosticsText() {
+  const now = new Date();
+  const stats = latestStats || {};
+  const lines = [];
+  lines.push('#MCNR_DIAG ' + formatStamp(now));
+  const cfg = config || {};
+  const general = cfg.general || {};
+  const qos = cfg.qos || {};
+  const outboundEntries = Object.entries(cfg.outbounds || {}).map(([name, item]) => {
+    const addr = (item.address || '').trim();
+    const type = (item.type || 'direct').toLowerCase();
+    return name + ':' + type + '@' + (addr || '-');
+  });
+  const overrideEntries = Object.entries(cfg.server_overrides || {}).map(([host, mode]) => host + '=' + mode);
+  const rules = cfg.rules || [];
+  const defOut = rules.length ? (rules[rules.length - 1].outbound || 'direct') : 'direct';
+  lines.push('[CFG] en=' + (general.enabled === false ? '0' : '1') + ' def=' + defOut
+    + ' p2=' + (qos.p2_limit_kbps_when_p0_active ?? '') + ' p3=' + (qos.p3_limit_kbps_when_p0_active ?? '')
+    + ' cool=' + (qos.p0_cooldown_ms ?? '')
+    + ' out={' + outboundEntries.join(',') + '}'
+    + ' ovr={' + overrideEntries.join(',') + '}');
+  const ruleText = rules.map((rule, index) => index + ':' + compactRuleCond(rule) + '->'
+    + (rule.outbound || 'direct') + '(' + (rule.priority || 'P3') + ')').join(';');
+  lines.push('[RULES] ' + ruleText);
+  const types = stats.traffic_types || {};
+  const typeText = Object.entries(types).map(([key, value]) => key + ':' + value).join(',');
+  lines.push('[SUM] p0=' + (stats.active_p0 ?? 0) + ' up=' + (stats.total_up_bytes ?? 0)
+    + ' down=' + (stats.total_down_bytes ?? 0) + ' types={' + typeText + '}');
+  lines.push('[CONN] mod|out|pri|act|up|down');
+  for (const conn of (stats.connections || [])) {
+    lines.push([conn.mod, conn.outbound, conn.priority, conn.active, conn.up_bytes, conn.down_bytes].join('|'));
+  }
+  lines.push('[LOGS] id|t|target|type|proto|out|px|pri|st|up|down');
+  for (const log of (stats.logs || [])) {
+    lines.push([
+      log.id, formatClock(log.timestamp_ms), log.target, log.traffic_type, log.protocol,
+      log.outbound, log.via_proxy ? 1 : 0, log.priority, log.status, log.up_bytes, log.down_bytes
+    ].join('|'));
+  }
+  return lines.join('
+');
+}
+
+async function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (err) {
+      // 剪贴板 API 不可用时回退 textarea
+    }
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.focus();
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch (err) {
+    ok = false;
+  }
+  document.body.removeChild(area);
+  return ok;
+}
+
 document.getElementById('refreshStats').onclick = refreshStats;
+document.getElementById('copyDiag').onclick = async () => {
+  const button = document.getElementById('copyDiag');
+  try {
+    await refreshStats();
+    const text = buildDiagnosticsText();
+    const ok = await copyText(text);
+    button.textContent = ok ? ('已复制(' + text.length + '字)') : '复制失败';
+  } catch (err) {
+    button.textContent = '复制失败';
+  }
+  setTimeout(() => { button.textContent = '复制诊断(AI极简)'; }, 2000);
+};
 document.getElementById('clearLogs').onclick = async () => {
   try {
     await api('/api/logs/clear', { method: 'POST' });

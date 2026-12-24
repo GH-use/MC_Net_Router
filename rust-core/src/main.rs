@@ -259,6 +259,7 @@ async fn handle_mcnr(
             traffic_type: None,
             protocol: protocol_name,
             inbound: inbound_name,
+            mc_host: None,
         })
         .await;
     if pre_plan.is_reject() {
@@ -297,6 +298,7 @@ async fn handle_mcnr(
             traffic_type: sniff.traffic_type.map(|kind| kind.as_str()),
             protocol: "tcp",
             inbound: "TCP",
+            mc_host: sniff.mc_server_address.as_deref(),
         })
         .await;
     if final_plan.is_reject() {

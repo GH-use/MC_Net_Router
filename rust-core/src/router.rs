@@ -420,49 +420,75 @@ impl Router {
             ctx.mod_id.to_string()
         };
         let traffic_type = ctx.traffic_type.and_then(traffic_type_from_str);
-        let target = format!(
-            "{}:{}",
-            ctx.host.unwrap_or("unknown"),
-            ctx.port.unwrap_or(0)
-        );
+        let sniffed_host = ctx.mc_host.map(str::trim).filter(|host| !host.is_empty());
+        let display_host = sniffed_host.unwrap_or_else(|| ctx.host.unwrap_or("unknown"));
+        let target = format!("{}:{}", display_host, ctx.port.unwrap_or(0));
         let log_protocol = if ctx.inbound.is_empty() {
             ctx.protocol.to_ascii_uppercase()
         } else {
             ctx.inbound.to_string()
         };
-        let mut priority = Priority::P3;
+        let mut priority = if matches!(traffic_type, Some(TrafficType::McStatusPing)) {
+            Priority::P1
+        } else {
+            Priority::P3
+        };
         let mut outbound = "direct".to_string();
         if !config.general.enabled {
             priority = Priority::P3;
             outbound = "direct".to_string();
-        } else if let (Some(host), Some(port)) = (ctx.host, ctx.port) {
-            match config.server_override(host, port) {
-                Some(ServerOverride::Proxy) => {
-                    priority = Priority::P0;
-                    outbound = "game_socks5".to_string();
-                }
-                Some(ServerOverride::Direct) => {
-                    priority = Priority::P0;
-                    outbound = "direct".to_string();
-                }
-                None => {
-                    if let Some(rule) = config.match_rule(ctx) {
-                        priority = rule.priority;
-                        outbound = if rule.outbound.is_empty() {
-                            "direct".to_string()
-                        } else {
-                            rule.outbound.clone()
-                        };
+        } else {
+            let mut override_hit = None;
+            if let Some(port) = ctx.port {
+                for candidate in [ctx.host, sniffed_host].into_iter().flatten() {
+                    let trimmed = candidate.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if let Some(value) = config.server_override(trimmed, port) {
+                        override_hit = Some(value);
+                        break;
                     }
                 }
             }
-        } else if let Some(rule) = config.match_rule(ctx) {
-            priority = rule.priority;
-            outbound = if rule.outbound.is_empty() {
-                "direct".to_string()
+            if let Some(value) = override_hit {
+                match value {
+                    ServerOverride::Proxy => {
+                        priority = Priority::P0;
+                        outbound = "game_socks5".to_string();
+                    }
+                    ServerOverride::Direct => {
+                        priority = Priority::P0;
+                        outbound = "direct".to_string();
+                    }
+                }
             } else {
-                rule.outbound.clone()
-            };
+                let mut matched = config.match_rule(ctx);
+                if matched.is_none() {
+                    if let Some(alias_host) = sniffed_host {
+                        if Some(alias_host) != ctx.host {
+                            let alias = MatchContext {
+                                host: Some(alias_host),
+                                port: ctx.port,
+                                mod_id: ctx.mod_id,
+                                traffic_type: ctx.traffic_type,
+                                protocol: ctx.protocol,
+                                inbound: ctx.inbound,
+                                mc_host: None,
+                            };
+                            matched = config.match_rule(&alias);
+                        }
+                    }
+                }
+                if let Some(rule) = matched {
+                    priority = rule.priority;
+                    outbound = if rule.outbound.is_empty() {
+                        "direct".to_string()
+                    } else {
+                        rule.outbound.clone()
+                    };
+                }
+            }
         }
         let outbound = effective_outbound(&config, &outbound);
         let via_proxy = via_proxy_outbound(&outbound);

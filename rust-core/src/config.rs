@@ -231,6 +231,8 @@ pub struct MatchContext<'a> {
     pub protocol: &'a str,
     /// 入站协议标签：TCP / UDP / SOCKS5 / HTTP。
     pub inbound: &'a str,
+    /// 嗅探到的 Minecraft 服务器地址（仅用于路由匹配与日志展示，拨号仍使用 host）。
+    pub mc_host: Option<&'a str>,
 }
 
 /// 判断域名是否命中模式：精确匹配或 `*.example.com` 通配匹配（大小写不敏感）。
@@ -482,6 +484,15 @@ fn default_rules() -> Vec<RuleConfig> {
             outbound: "game_socks5".to_string(),
         },
         RuleConfig {
+            name: "服务器列表Ping".to_string(),
+            domains: Vec::new(),
+            mods: Vec::new(),
+            traffic_types: vec!["mc_status_ping".to_string()],
+            protocols: Vec::new(),
+            priority: Priority::P1,
+            outbound: "game_socks5".to_string(),
+        },
+        RuleConfig {
             name: "语音Mod流量".to_string(),
             domains: Vec::new(),
             mods: vec!["voicechat".to_string(), "plasmovoice".to_string()],
@@ -550,6 +561,7 @@ mod tests {
             traffic_type: None,
             protocol: "tcp",
             inbound: "TCP",
+            mc_host: None,
         };
         let rule = config.match_rule(&ctx).expect("应命中遥测拒绝规则");
         assert_eq!(rule.outbound, "reject");
@@ -562,6 +574,7 @@ mod tests {
             traffic_type: None,
             protocol: "tcp",
             inbound: "TCP",
+            mc_host: None,
         };
         let rule2 = config.match_rule(&ctx2).expect("应命中默认兜底规则");
         assert_eq!(rule2.outbound, "direct");

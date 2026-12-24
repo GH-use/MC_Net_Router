@@ -50,6 +50,7 @@ pub async fn handle(mut stream: TcpStream, router: Arc<Router>, peer: SocketAddr
                 traffic_type: None,
                 protocol: "tcp",
                 inbound: "HTTP",
+                mc_host: None,
             })
             .await;
         if plan.is_reject() {
@@ -96,6 +97,7 @@ pub async fn handle(mut stream: TcpStream, router: Arc<Router>, peer: SocketAddr
                 traffic_type,
                 protocol: "tcp",
                 inbound: "HTTP",
+                mc_host: None,
             })
             .await;
         if plan.is_reject() {

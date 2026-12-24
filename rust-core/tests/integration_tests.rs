@@ -946,3 +946,55 @@ fn scenario_9_empty_outbound_direct_and_realtime_stats_logs() {
         "关闭后日志仍应保留：{stats_closed}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// 场景 10：MC Handshake server_address 匹配逐服覆盖与 mc_status_ping P1 日志
+// ---------------------------------------------------------------------------
+
+#[test]
+fn scenario_10_mc_host_override_and_ping_priority_logs() {
+    let echo = spawn_echo_server();
+    let config = format!(
+        "[general]\nfail_open = true\nlog_level = \"warn\"\n\n\
+[qos]\np2_limit_kbps_when_p0_active = 2048\np3_limit_kbps_when_p0_active = 512\n\
+p3_max_concurrent = 4\np0_cooldown_ms = 200\n\n\
+[outbounds.direct]\ntype = \"direct\"\n\n\
+[outbounds.game_socks5]\ntype = \"socks5\"\naddress = \"127.0.0.1:1\"\n\n\
+[server_overrides]\n\"mc.example.com\" = \"direct\"\n\n\
+[[rules]]\nname = \"列表Ping\"\ntraffic_types = [\"mc_status_ping\"]\npriority = \"P1\"\noutbound = \"game_socks5\"\n\n\
+[[rules]]\nname = \"兜底\"\npriority = \"P3\"\noutbound = \"game_socks5\"\n"
+    );
+    let sidecar = start_sidecar(&config);
+
+    // 1) 目标为 IP 的握手，server_address 经清洗为 mc.example.com 后命中逐服覆盖 direct
+    let ping = build_mc_handshake("MC.Example.COM.\0FML3", echo.port(), 1);
+    let mut stream = connect_proxy(sidecar.proxy_port);
+    stream
+        .write_all(&build_mcnr_request(&sidecar.token, 0x01, "127.0.0.1", echo.port(), META))
+        .expect("写出 MCNR 请求失败");
+    assert_eq!(read_mcnr_status(&mut stream), [0x4D, 0x00], "握手应被接受");
+    stream.write_all(&ping).expect("写出 MC 握手包");
+    let echoed = read_exact_or_panic(&mut stream, ping.len());
+    assert_eq!(echoed, ping, "命中逐服直连后握手应原样回显");
+
+    // 2) 未命中逐服覆盖的 Ping 命中 P1 规则（上游不可达，日志标记 failed）
+    let other = build_mc_handshake("other.example.com", echo.port(), 1);
+    let mut second = connect_proxy(sidecar.proxy_port);
+    second
+        .write_all(&build_mcnr_request(&sidecar.token, 0x01, "127.0.0.1", echo.port(), META))
+        .expect("写出第二个 MCNR 请求失败");
+    assert_eq!(read_mcnr_status(&mut second), [0x4D, 0x00], "第二次握手应被接受");
+    second.write_all(&other).expect("写出第二个握手包");
+    std::thread::sleep(Duration::from_millis(350));
+
+    let stats = api_request(sidecar.api_port, &sidecar.token, "GET", "/stats", "")
+        .expect("读取统计失败");
+    let override_anchor = format!("\"target\":\"mc.example.com:{}\"", echo.port());
+    assert!(stats.contains(&override_anchor), "嗅探域名命中逐服覆盖并展示域名目标：{stats}");
+    let ping_anchor = format!("\"target\":\"other.example.com:{}\"", echo.port());
+    assert!(stats.contains(&ping_anchor), "Ping 日志应展示嗅探到的 server_address：{stats}");
+    assert!(stats.contains("\"priority\":\"P1\""), "未命中逐服覆盖的 Ping 应标记 P1：{stats}");
+    assert!(stats.contains("\"protocol\":\"TCP\""), "连接日志应保留 TCP 协议标签：{stats}");
+    drop(stream);
+    drop(second);
+}

@@ -44,7 +44,7 @@ class NettyConnectHookTest {
     @Test
     void testInetAddressHostNameExtraction() throws Exception {
         InetAddress named = InetAddress.getByAddress("play.example.com", new byte[] {127, 0, 0, 1});
-        assertEquals("play.example.com", NettyConnectHook.hostNameFor(named), "应截取 '/' 前的主机名");
+        assertEquals("127.0.0.1", NettyConnectHook.hostNameFor(named), "已解析地址必须只传原始 IP，避免 PTR 污染");
         InetAddress raw = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
         assertEquals("127.0.0.1", NettyConnectHook.hostNameFor(raw), "无主机名时应回退 IP 字符串");
     }
