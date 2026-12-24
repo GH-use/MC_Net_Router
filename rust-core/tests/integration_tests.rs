@@ -991,8 +991,11 @@ p3_max_concurrent = 4\np0_cooldown_ms = 200\n\n\
         .expect("读取统计失败");
     let override_anchor = format!("\"target\":\"mc.example.com:{}\"", echo.port());
     assert!(stats.contains(&override_anchor), "嗅探域名命中逐服覆盖并展示域名目标：{stats}");
-    let ping_anchor = format!("\"target\":\"other.example.com:{}\"", echo.port());
-    assert!(stats.contains(&ping_anchor), "Ping 日志应展示嗅探到的 server_address：{stats}");
+    let ping_anchor = format!("\"target\":\"127.0.0.1:{}\"", echo.port());
+    assert!(
+        stats.contains(&ping_anchor),
+        "纯 IP 且未命中域名规则/逐服覆盖时日志应展示原始 IP:port：{stats}"
+    );
     assert!(stats.contains("\"priority\":\"P1\""), "未命中逐服覆盖的 Ping 应标记 P1：{stats}");
     assert!(stats.contains("\"protocol\":\"TCP\""), "连接日志应保留 TCP 协议标签：{stats}");
     drop(stream);
@@ -1048,8 +1051,8 @@ p3_max_concurrent = 4\np0_cooldown_ms = 200\n\n\
         "登录验证域名规则应独立命中：{stats}"
     );
     assert!(
-        stats.contains(&format!("\"target\":\"ping.example.com:{}\"", echo.port())),
-        "Ping 规则应独立命中并展示握手域名：{stats}"
+        stats.contains(&format!("\"target\":\"127.0.0.1:{}\"", echo.port())),
+        "Ping 规则应独立命中且纯 IP 未命中域名规则时展示原始 IP:port：{stats}"
     );
     assert!(
         stats.matches("\"priority\":\"P1\"").count() >= 2,

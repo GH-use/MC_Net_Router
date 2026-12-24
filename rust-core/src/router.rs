@@ -466,22 +466,29 @@ impl Router {
                     }
                 }
             } else {
-                let mut matched = config.match_rule(ctx);
-                if matched.is_none() {
-                    if let Some(alias_host) = sniffed_host {
-                        if Some(alias_host) != ctx.host {
-                            let alias = MatchContext {
-                                host: Some(alias_host),
-                                port: ctx.port,
-                                mod_id: ctx.mod_id,
-                                traffic_type: ctx.traffic_type,
-                                protocol: ctx.protocol,
-                                inbound: ctx.inbound,
-                                mc_host: None,
+                let primary = config.match_rule(ctx);
+                let mut matched = primary;
+                if let Some(alias_host) = sniffed_host {
+                    if Some(alias_host) != ctx.host {
+                        let alias = MatchContext {
+                            host: Some(alias_host),
+                            port: ctx.port,
+                            mod_id: ctx.mod_id,
+                            traffic_type: ctx.traffic_type,
+                            protocol: ctx.protocol,
+                            inbound: ctx.inbound,
+                            mc_host: None,
+                        };
+                        if let Some(alias_rule) = config.match_rule(&alias) {
+                            let prefer_alias = match primary {
+                                None => true,
+                                Some(primary_rule) => {
+                                    primary_rule.domains.is_empty() && !alias_rule.domains.is_empty()
+                                }
                             };
-                            matched = config.match_rule(&alias);
-                            if let Some(rule) = matched {
-                                matched_via_sniff = !rule.domains.is_empty();
+                            if prefer_alias {
+                                matched = Some(alias_rule);
+                                matched_via_sniff = !alias_rule.domains.is_empty();
                             }
                         }
                     }
