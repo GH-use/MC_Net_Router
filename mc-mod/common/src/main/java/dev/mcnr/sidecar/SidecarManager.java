@@ -22,6 +22,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -456,6 +457,7 @@ public final class SidecarManager {
         if (Files.isRegularFile(target)) {
             String cachedSha = sha256Hex(Files.readAllBytes(target));
             if (expectedSha.equals(cachedSha)) {
+                cleanupOldCacheDirs(target.getParent().getParent(), prefix);
                 return target;
             }
         }
@@ -471,7 +473,39 @@ public final class SidecarManager {
                 throw err;
             }
         }
+        cleanupOldCacheDirs(target.getParent().getParent(), prefix);
         return target;
+    }
+
+    /** 清理缓存根目录下非当前哈希的旧版本目录，遇 Windows 多开占用静默跳过。 */
+    static void cleanupOldCacheDirs(Path binRoot, String currentHash16) {
+        if (binRoot == null || !Files.isDirectory(binRoot)) {
+            return;
+        }
+        try (Stream<Path> children = Files.list(binRoot)) {
+            children.forEach(child -> {
+                String name = child.getFileName().toString();
+                if (name.equals(currentHash16)) {
+                    return;
+                }
+                deleteRecursivelyQuietly(child);
+            });
+        } catch (IOException | RuntimeException err) {
+            LOGGER.debug("清理旧 Sidecar 缓存目录失败（忽略）：{}", err.getMessage());
+        }
+    }
+
+    private static void deleteRecursivelyQuietly(Path path) {
+        try {
+            if (Files.isDirectory(path)) {
+                try (Stream<Path> entries = Files.list(path)) {
+                    entries.forEach(SidecarManager::deleteRecursivelyQuietly);
+                }
+            }
+            Files.deleteIfExists(path);
+        } catch (IOException | SecurityException | RuntimeException ignored) {
+            // 旧版本进程仍占用文件时静默跳过，不影响当前启动
+        }
     }
 
     private static byte[] readResource(String path) throws IOException {

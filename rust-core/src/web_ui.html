@@ -469,27 +469,43 @@ document.getElementById('unifiedOutbound').onchange = (e) => {
   document.getElementById('downloadOutboundRow').style.display = e.target.checked ? 'none' : 'flex';
   if (e.target.checked) applyUnifiedOutbound();
 };
+function maybeAutoUnify() {
+  const box = document.getElementById('unifiedOutbound');
+  if (box.checked) return;
+  const game = findOutbound('game_socks5', 'socks5');
+  const download = findOutbound('download_socks5', 'socks5');
+  const sameType = outboundMode(game) === outboundMode(download);
+  const sameAddress = (game.address || '').trim() === (download.address || '').trim();
+  if (sameType && sameAddress) {
+    box.checked = true;
+    document.getElementById('downloadOutboundRow').style.display = 'none';
+  }
+}
 document.getElementById('gameType').onchange = () => {
   const outbound = findOutbound('game_socks5', 'socks5');
   outbound.type = document.getElementById('gameType').value;
   document.getElementById('gameSocks').disabled = outbound.type === 'direct';
   applyUnifiedOutbound();
+  maybeAutoUnify();
   setSaveState('未保存');
 };
 document.getElementById('downloadType').onchange = () => {
   const outbound = findOutbound('download_socks5', 'socks5');
   outbound.type = document.getElementById('downloadType').value;
   document.getElementById('downloadSocks').disabled = outbound.type === 'direct';
+  maybeAutoUnify();
   setSaveState('未保存');
 };
 document.getElementById('gameSocks').oninput = (e) => {
   const outbound = findOutbound('game_socks5', 'socks5');
   outbound.address = e.target.value.trim();
   applyUnifiedOutbound();
+  maybeAutoUnify();
   setSaveState('未保存');
 };
 document.getElementById('downloadSocks').oninput = (e) => {
   findOutbound('download_socks5', 'socks5').address = e.target.value.trim();
+  maybeAutoUnify();
   setSaveState('未保存');
 };
 
@@ -666,8 +682,7 @@ function buildDiagnosticsText() {
       log.outbound, log.via_proxy ? 1 : 0, log.priority, log.status, log.up_bytes, log.down_bytes
     ].join('|'));
   }
-  return lines.join('
-');
+  return lines.join('\n');
 }
 
 async function copyText(text) {

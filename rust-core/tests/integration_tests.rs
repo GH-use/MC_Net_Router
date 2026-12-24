@@ -998,3 +998,63 @@ p3_max_concurrent = 4\np0_cooldown_ms = 200\n\n\
     drop(stream);
     drop(second);
 }
+
+// ---------------------------------------------------------------------------
+// 场景 11：登录验证域名规则与服务器列表 Ping 规则可独立命中
+// ---------------------------------------------------------------------------
+
+#[test]
+fn scenario_11_login_domain_and_ping_rules_match_independently() {
+    let echo = spawn_echo_server();
+    let config = "[general]\nfail_open = true\nlog_level = \"warn\"\n\n\
+[qos]\np2_limit_kbps_when_p0_active = 2048\np3_limit_kbps_when_p0_active = 512\n\
+p3_max_concurrent = 4\np0_cooldown_ms = 200\n\n\
+[outbounds.direct]\ntype = \"direct\"\n\n\
+[outbounds.game_socks5]\ntype = \"socks5\"\naddress = \"127.0.0.1:1\"\n\n\
+[[rules]]\nname = \"登录验证服务\"\ndomains = [\"sessionserver.mojang.com\", \"api.minecraftservices.com\", \"authserver.mojang.com\"]\npriority = \"P1\"\noutbound = \"game_socks5\"\n\n\
+[[rules]]\nname = \"服务器列表Ping\"\ntraffic_types = [\"mc_status_ping\"]\npriority = \"P1\"\noutbound = \"game_socks5\"\n\n\
+[[rules]]\nname = \"兜底\"\npriority = \"P3\"\noutbound = \"direct\"\n";
+    let sidecar = start_sidecar(config);
+
+    // 1) 仅命中登录验证域名规则（无 traffic_type）
+    let mut login = connect_proxy(sidecar.proxy_port);
+    login
+        .write_all(&build_mcnr_request(
+            &sidecar.token,
+            0x01,
+            "sessionserver.mojang.com",
+            25565,
+            META,
+        ))
+        .expect("写出登录域名请求失败");
+    assert_eq!(read_mcnr_status(&mut login), [0x4D, 0x00], "登录域名连接应进入转发阶段");
+    let _ = login.write_all(b"x");
+    std::thread::sleep(Duration::from_millis(260));
+
+    // 2) 仅命中服务器列表 Ping 规则（域名不匹配登录验证规则）
+    let ping = build_mc_handshake("ping.example.com", echo.port(), 1);
+    let mut pinger = connect_proxy(sidecar.proxy_port);
+    pinger
+        .write_all(&build_mcnr_request(&sidecar.token, 0x01, "127.0.0.1", echo.port(), META))
+        .expect("写出 Ping 请求失败");
+    assert_eq!(read_mcnr_status(&mut pinger), [0x4D, 0x00], "Ping 握手应被接受");
+    pinger.write_all(&ping).expect("写出列表 Ping 握手包");
+    std::thread::sleep(Duration::from_millis(320));
+
+    let stats = api_request(sidecar.api_port, &sidecar.token, "GET", "/stats", "")
+        .expect("读取统计失败");
+    assert!(
+        stats.contains("\"target\":\"sessionserver.mojang.com:25565\""),
+        "登录验证域名规则应独立命中：{stats}"
+    );
+    assert!(
+        stats.contains(&format!("\"target\":\"ping.example.com:{}\"", echo.port())),
+        "Ping 规则应独立命中并展示握手域名：{stats}"
+    );
+    assert!(
+        stats.matches("\"priority\":\"P1\"").count() >= 2,
+        "两条规则均应记录 P1 优先级：{stats}"
+    );
+    drop(login);
+    drop(pinger);
+}

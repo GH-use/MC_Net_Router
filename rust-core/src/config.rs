@@ -502,14 +502,14 @@ fn default_rules() -> Vec<RuleConfig> {
             outbound: "game_socks5".to_string(),
         },
         RuleConfig {
-            name: "登录验证与列表Ping".to_string(),
+            name: "登录验证服务".to_string(),
             domains: vec![
                 "sessionserver.mojang.com".to_string(),
                 "api.minecraftservices.com".to_string(),
                 "authserver.mojang.com".to_string(),
             ],
             mods: Vec::new(),
-            traffic_types: vec!["mc_status_ping".to_string()],
+            traffic_types: Vec::new(),
             protocols: Vec::new(),
             priority: Priority::P1,
             outbound: "game_socks5".to_string(),

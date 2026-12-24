@@ -1,6 +1,6 @@
 # MC-Net-Router 自动化构建与测试流水线（纯 Windows + Forge 专版）
-# 对应 project-docs 第 3 节：rust-core-ci 与 java-forge-build 两个 Job。
-# 存在性门禁统一在 checkout 之后由 Step 级 `id: check` 写入 `$GITHUB_OUTPUT`（GitHub Actions 不支持在 Job 级 if 中调用 hashFiles）。
+# 单 Windows Job：源码门禁 → Web 内嵌 JS 语法硬校验 → Rust 测试与 release 构建 →
+# 直接装配 natives 资源 → Java 17 测试与 Forge Mod 打包 → 红线检查 → 上传最终 JAR。
 # 说明：项目禁止在任何开发机上执行构建命令，全部编译与测试只在本流水线中运行。
 
 name: CI
@@ -26,66 +26,89 @@ env:
   GIT_DEFAULT_HASH: sha256
 
 jobs:
-  # ==================================================================
-  # Job 1：Rust 核心（Windows x86_64）格式/静态检查、测试与 release 构建
-  # fmt 与 clippy 仅作提醒（continue-on-error），cargo test 与 cargo build 为严格阻断门禁。
-  # ==================================================================
-  rust-core-ci:
-    name: Rust 核心测试与构建（Windows x86_64）
+  windows-forge-ci:
+    name: Windows 单 Job 全量构建、测试与打包
     runs-on: windows-latest
     steps:
       - name: 检出代码
         uses: actions/checkout@v6
 
-      - name: 检查 rust-core 源码是否存在
+      - name: 检查源码目录是否存在
         id: check
         shell: bash
         run: |
           if [ -f "rust-core/Cargo.toml" ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "rust-core/Cargo.toml 存在，继续执行 Rust 构建与测试"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
           else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "rust-core/Cargo.toml 不存在，跳过后续步骤"
+            echo "rust=false" >> "$GITHUB_OUTPUT"
           fi
+          if [ -f "mc-mod/settings.gradle" ]; then
+            echo "java=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "java=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "rust-core/Cargo.toml=$([ -f rust-core/Cargo.toml ] && echo 存在 || echo 缺失)；mc-mod/settings.gradle=$([ -f mc-mod/settings.gradle ] && echo 存在 || echo 缺失)"
+
+      - name: Web 面板内嵌 JS 语法硬门禁（node --check）
+        shell: pwsh
+        run: |
+          $path = "rust-core/src/web_ui.html"
+          if (-not (Test-Path $path)) {
+            Write-Host "未找到 $path，跳过前端 JS 语法校验"
+            exit 0
+          }
+          $html = Get-Content -Raw -Encoding UTF8 $path
+          if ($html -notmatch '(?s)<script>(.*?)</script>') {
+            Write-Error "web_ui.html 中未找到 <script> 代码块"
+            exit 1
+          }
+          $script = $Matches[1]
+          $tmp = Join-Path $env:RUNNER_TEMP "mcnr-web-ui.js"
+          Set-Content -Path $tmp -Value $script -Encoding UTF8
+          node --check $tmp
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "web_ui.html 内嵌 JS 语法校验失败"
+            exit 1
+          }
+          Write-Host "web_ui.html 内嵌 JS 语法校验通过（node --check）"
 
       - name: 安装 Rust 工具链（含目标平台标准库）
-        if: steps.check.outputs.exists == 'true'
+        if: steps.check.outputs.rust == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
           targets: x86_64-pc-windows-msvc
 
       - name: 缓存 Cargo 依赖与构建产物
-        if: steps.check.outputs.exists == 'true'
+        if: steps.check.outputs.rust == 'true'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust-core -> target
 
       - name: 代码格式检查（cargo fmt，仅提醒不阻断）
-        if: steps.check.outputs.exists == 'true'
+        if: steps.check.outputs.rust == 'true'
         continue-on-error: true
         working-directory: rust-core
         run: cargo fmt --all -- --check
 
       - name: 静态检查（cargo clippy，仅提醒不阻断）
-        if: steps.check.outputs.exists == 'true'
+        if: steps.check.outputs.rust == 'true'
         continue-on-error: true
         working-directory: rust-core
         run: cargo clippy --all-targets --all-features
 
       - name: 单元与集成测试（严格阻断门禁）
-        if: steps.check.outputs.exists == 'true'
+        if: steps.check.outputs.rust == 'true'
         working-directory: rust-core
         run: cargo test --all-targets -- --nocapture
 
       - name: release 构建（Windows x86_64，严格阻断门禁）
-        if: steps.check.outputs.exists == 'true'
+        if: steps.check.outputs.rust == 'true'
         working-directory: rust-core
         run: cargo build --release --target x86_64-pc-windows-msvc
 
-      - name: 校验产物并生成 .sha256
-        if: steps.check.outputs.exists == 'true'
+      - name: 校验产物并直接装配至 mc-mod 资源目录
+        if: steps.check.outputs.rust == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -94,90 +117,32 @@ jobs:
             echo "::error::未找到 ${src}，请确认 rust-core/Cargo.toml 已声明 [[bin]] name = \"mc-net-router-core\""
             exit 1
           fi
-          dst="dist/natives/windows-x86_64"
+          dst="mc-mod/common/src/main/resources/natives/windows-x86_64"
           mkdir -p "${dst}"
           cp "${src}" "${dst}/mc-net-router-core.exe"
           cd "${dst}"
           # 校验文件仅写入 64 位小写十六进制摘要，便于 Java 侧直接比对
           sha256sum mc-net-router-core.exe | awk '{print tolower($1)}' > mc-net-router-core.exe.sha256
-          echo "--- 产物清单 ---"
+          echo "--- 已装配的原生二进制 ---"
           ls -l
           echo "--- SHA-256 ---"
           cat mc-net-router-core.exe.sha256
 
-      - name: 上传 Windows 原生二进制 Artifact
-        if: steps.check.outputs.exists == 'true'
-        uses: actions/upload-artifact@v6
-        with:
-          name: native-windows-x86_64
-          path: dist/natives/windows-x86_64
-          if-no-files-found: error
-          retention-days: 7
-
-  # ==================================================================
-  # Job 2：Java 17 通用层测试 + Forge Mod 打包（Windows 原生端到端）
-  # 无需仓库自带 gradlew，由 gradle/actions/setup-gradle@v4 提供 Gradle 8.10。
-  # 兼容 Phase 2（尚无 :forge 模块）与 Phase 3（已存在 :forge 模块）两种状态。
-  # ==================================================================
-  java-forge-build:
-    name: Java 17 Forge 测试与打包（Windows x86_64）
-    needs: [rust-core-ci]
-    runs-on: windows-latest
-    steps:
-      - name: 检出代码
-        uses: actions/checkout@v6
-
-      - name: 检查 mc-mod 源码是否存在
-        id: check
-        shell: bash
-        run: |
-          if [ -f "mc-mod/settings.gradle" ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "mc-mod/settings.gradle 存在，继续执行 Java 构建与测试"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "mc-mod/settings.gradle 不存在，跳过后续步骤"
-          fi
-
       - name: 安装 JDK 17（Temurin）
-        if: steps.check.outputs.exists == 'true'
+        if: steps.check.outputs.java == 'true'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
       - name: 安装并缓存 Gradle 8.10
-        if: steps.check.outputs.exists == 'true'
+        if: steps.check.outputs.java == 'true'
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10"
 
-      - name: 下载 Windows 原生二进制 Artifact
-        if: steps.check.outputs.exists == 'true'
-        uses: actions/download-artifact@v7
-        with:
-          name: native-windows-x86_64
-          path: natives-stage
-
-      - name: 装配 natives 资源目录
-        if: steps.check.outputs.exists == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          dst="mc-mod/common/src/main/resources/natives/windows-x86_64"
-          mkdir -p "${dst}"
-          exe="$(find natives-stage -maxdepth 3 -type f -name 'mc-net-router-core.exe' | head -n 1)"
-          sha="$(find natives-stage -maxdepth 3 -type f -name 'mc-net-router-core.exe.sha256' | head -n 1)"
-          if [ -z "${exe}" ] || [ -z "${sha}" ]; then
-            echo "::error::Artifact 中缺少 mc-net-router-core.exe 或 mc-net-router-core.exe.sha256"
-            exit 1
-          fi
-          cp "${exe}" "${sha}" "${dst}/"
-          echo "--- 已装配的原生二进制 ---"
-          ls -l "${dst}"
-
       - name: 阻断门禁（禁止 net.minecraft.* 与 net.minecraftforge.* 依赖）
-        if: steps.check.outputs.exists == 'true'
+        if: steps.check.outputs.java == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -192,7 +157,7 @@ jobs:
           echo "静态检查通过：mc-mod/common 未引用 net.minecraft.* 与 net.minecraftforge.*"
 
       - name: Java 17 测试与 Forge Mod 打包
-        if: steps.check.outputs.exists == 'true'
+        if: steps.check.outputs.java == 'true'
         shell: bash
         working-directory: mc-mod
         run: |
@@ -222,7 +187,7 @@ jobs:
           fi
 
       - name: 上传 Forge Mod 打包产物
-        if: steps.check.outputs.exists == 'true'
+        if: steps.check.outputs.java == 'true'
         uses: actions/upload-artifact@v6
         with:
           name: mc-net-router-forge-windows
