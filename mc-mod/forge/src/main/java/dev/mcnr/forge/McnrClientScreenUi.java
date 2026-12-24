@@ -161,7 +161,18 @@ public final class McnrClientScreenUi {
                 }
                 String kind = screenKind(screen);
                 if (kind == null) {
+                    // 进入非目标界面：自动收起「高级设置」并释放旧目标界面与事件的强引用
+                    expanded = false;
+                    copiedFeedback = false;
+                    currentScreen = new WeakReference<>(null);
+                    currentInitEvent = null;
                     return;
+                }
+                Object previousScreen = currentScreen.get();
+                if (previousScreen != screen) {
+                    // 切换到不同目标界面：自动收起「高级设置」；同界面缩放或 F11 重绘时保留展开状态
+                    expanded = false;
+                    copiedFeedback = false;
                 }
                 currentScreen = new WeakReference<>(screen);
                 currentInitEvent = event;
