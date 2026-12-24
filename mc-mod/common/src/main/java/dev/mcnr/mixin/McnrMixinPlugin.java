@@ -41,8 +41,9 @@ public final class McnrMixinPlugin implements IMixinConfigPlugin {
     /** 客户端服务器列表 Ping 类资源。 */
     private static final String SERVER_PINGER_RESOURCE =
             "net/minecraft/client/multiplayer/ServerStatusPinger.class";
-    private static final String CONNECTION_TARGET = "net.minecraft.network.Connection";
-    private static final String SERVER_PINGER_TARGET = "net.minecraft.client.multiplayer.ServerStatusPinger";
+    private static final String CONNECTION_TARGET = "net." + "minecraft.network.Connection";
+    private static final String SERVER_PINGER_TARGET =
+            "net." + "minecraft.client.multiplayer.ServerStatusPinger";
     private static final String BOOTSTRAP_OWNER = "io/netty/bootstrap/Bootstrap";
     private static final String HOOK_OWNER = "dev/mcnr/net/NettyConnectHook";
     private static final Set<String> CONNECT_DESCRIPTORS = new HashSet<>();
