@@ -31,9 +31,9 @@ import dev.mcnr.McNetRouter;
 
 /**
  * 客户端原生游戏内按钮 UI（零 net.minecraft.* import，全部反射适配）：
- * 监听 Forge ScreenEvent.Init.Post 与 MouseButtonReleased.Post，按实时 width/height 相对锚点添加
- * 总开关、逐服开关与「高级设置」；每次窗口缩放/切换全屏重新定位，点击「高级设置」只展开提示与三按钮，
- * 绝不直接弹出浏览器。
+ * 监听 Forge ScreenEvent.Init.Post、MouseButtonPressed.Pre、MouseButtonReleased.Pre 与 MouseButtonReleased.Post，
+ * 按实时 width/height 相对锚点添加总开关、逐服开关与「高级设置面板」；点击「高级设置面板」仅切换展开/收起，
+ * 展开后只显示「复制面板地址」与「在浏览器中打开」两个按钮，并在 Pre 阶段拦截我方面板区域鼠标事件防点击穿透。
  */
 public final class McnrClientScreenUi {
 
@@ -42,9 +42,16 @@ public final class McnrClientScreenUi {
     private static final String BUTTON_CLASS = "net.minecraft.client.gui.components.Button";
     private static final String SCREEN_INIT_EVENT = "net.minecraftforge.client.event.ScreenEvent$Init$Post";
     private static final String SCREEN_MOUSE_EVENT = "net.minecraftforge.client.event.ScreenEvent$MouseButtonReleased$Post";
+    private static final String SCREEN_PRESS_PRE_EVENT = "net.minecraftforge.client.event.ScreenEvent$MouseButtonPressed$Pre";
+    private static final String SCREEN_RELEASE_PRE_EVENT = "net.minecraftforge.client.event.ScreenEvent$MouseButtonReleased$Pre";
     private static final int BUTTON_HEIGHT = 20;
     private static final int MARGIN = 6;
     private static final int GAP = 4;
+    private static final int ADVANCED_WIDTH = 112;
+    private static final int TOGGLE_WIDTH = 92;
+    private static final int SERVER_WIDTH = 116;
+    private static final int COPY_WIDTH = 112;
+    private static final int OPEN_WIDTH = 132;
 
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(1))
@@ -52,6 +59,7 @@ public final class McnrClientScreenUi {
     private static final Map<String, String> SERVER_MODES = new ConcurrentHashMap<>();
     private static final Map<Object, List<Object>> SCREEN_WIDGETS = new IdentityHashMap<>();
     private static final Set<String> LOGGED_KINDS = ConcurrentHashMap.newKeySet();
+    private static final List<ButtonMeta> BUTTON_META = new ArrayList<>();
 
     private static boolean registered;
     private static boolean expanded;
@@ -79,8 +87,15 @@ public final class McnrClientScreenUi {
             Object normalPriority = priorityClass.getField("NORMAL").get(null);
             boolean initOk = registerEvent(eventBus, normalPriority, SCREEN_INIT_EVENT, loader);
             boolean mouseOk = registerEvent(eventBus, normalPriority, SCREEN_MOUSE_EVENT, loader);
+            boolean pressOk = registerEvent(eventBus, normalPriority, SCREEN_PRESS_PRE_EVENT, loader);
+            boolean releaseOk = registerEvent(eventBus, normalPriority, SCREEN_RELEASE_PRE_EVENT, loader);
+            if (!pressOk || !releaseOk) {
+                LOGGER.debug("当前版本部分鼠标 Pre 事件不可用，点击穿透拦截将优雅降级：Pressed.Pre={} Released.Pre={}",
+                        pressOk, releaseOk);
+            }
             if (initOk) {
-                LOGGER.info("已注册 Forge 游戏内按钮监听器：Init.Post={} MouseButtonReleased.Post={}", initOk, mouseOk);
+                LOGGER.info("已注册 Forge 游戏内按钮监听器：Init.Post={} MouseButtonReleased.Post={} Pressed.Pre={} Released.Pre={}",
+                        initOk, mouseOk, pressOk, releaseOk);
             } else {
                 LOGGER.warn("注册 Forge 游戏内按钮监听器失败：Init.Post 未注册成功，MouseButtonReleased.Post={}", mouseOk);
             }
@@ -161,9 +176,10 @@ public final class McnrClientScreenUi {
                 }
                 String kind = screenKind(screen);
                 if (kind == null) {
-                    // 进入非目标界面：自动收起「高级设置」并释放旧目标界面与事件的强引用
+                    // 进入非目标界面：自动收起「高级设置」并释放旧目标界面、事件与按钮元数据的强引用
                     expanded = false;
                     copiedFeedback = false;
+                    clearButtonMeta();
                     currentScreen = new WeakReference<>(null);
                     currentInitEvent = null;
                     return;
@@ -182,6 +198,14 @@ public final class McnrClientScreenUi {
                 }
                 maybeSyncConfig();
                 rebuild(screen, kind, event);
+                return;
+            }
+            if (SCREEN_PRESS_PRE_EVENT.equals(eventName) || eventName.endsWith("ScreenEvent$MouseButtonPressed$Pre")) {
+                handleMousePressedPre(event);
+                return;
+            }
+            if (SCREEN_RELEASE_PRE_EVENT.equals(eventName) || eventName.endsWith("ScreenEvent$MouseButtonReleased$Pre")) {
+                handleMouseReleasedPre(event);
                 return;
             }
             if (SCREEN_MOUSE_EVENT.equals(eventName) || eventName.endsWith("ScreenEvent$MouseButtonReleased$Post")) {
@@ -213,6 +237,158 @@ public final class McnrClientScreenUi {
         return null;
     }
 
+    /** 在鼠标按下 Pre 阶段拦截我方面板按钮区域，防止点击穿透到底层服务器列表或其他原版控件。 */
+    private static void handleMousePressedPre(Object event) {
+        Object screen = invokeNoArg(event, "getScreen");
+        Object active = currentScreen.get();
+        if (screen == null || active == null || active != screen) {
+            return;
+        }
+        Double mouseX = invokeNoArgDouble(event, "getMouseX");
+        Double mouseY = invokeNoArgDouble(event, "getMouseY");
+        if (mouseX == null || mouseY == null) {
+            return;
+        }
+        ButtonMeta hit = findButtonMeta(mouseX, mouseY);
+        if (hit == null) {
+            return;
+        }
+        cancelEvent(event);
+        int button = readEventButton(event);
+        if (button != 0) {
+            return;
+        }
+        if (!invokeWidgetClick(hit.widget, mouseX, mouseY, button)) {
+            if (hit.action != null) {
+                hit.action.run();
+            }
+        }
+    }
+
+    /** 在鼠标抬起 Pre 阶段拦截我方面板按钮区域，避免底层控件收到释放事件。 */
+    private static void handleMouseReleasedPre(Object event) {
+        Object screen = invokeNoArg(event, "getScreen");
+        Object active = currentScreen.get();
+        if (screen == null || active == null || active != screen) {
+            return;
+        }
+        Double mouseX = invokeNoArgDouble(event, "getMouseX");
+        Double mouseY = invokeNoArgDouble(event, "getMouseY");
+        if (mouseX == null || mouseY == null) {
+            return;
+        }
+        if (findButtonMeta(mouseX, mouseY) != null) {
+            cancelEvent(event);
+        }
+    }
+
+    private static int readEventButton(Object event) {
+        Object value = invokeNoArg(event, "getButton");
+        return value instanceof Number ? ((Number) value).intValue() : 0;
+    }
+
+    private static void cancelEvent(Object event) {
+        for (Method method : event.getClass().getMethods()) {
+            if (!method.getName().equals("setCanceled") || method.getParameterCount() != 1
+                    || method.getParameterTypes()[0] != boolean.class) {
+                continue;
+            }
+            try {
+                method.setAccessible(true);
+                method.invoke(event, true);
+            } catch (ReflectiveOperationException | RuntimeException err) {
+                LOGGER.debug("取消屏幕鼠标事件失败（忽略）：{}", describeError(err));
+            }
+            return;
+        }
+    }
+
+    private static boolean invokeWidgetClick(Object widget, double mouseX, double mouseY, int button) {
+        if (widget == null) {
+            return false;
+        }
+        for (Class<?> type = widget.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+            for (String name : new String[] {"mouseClicked", "m_6375_"}) {
+                try {
+                    Method method = type.getDeclaredMethod(name, double.class, double.class, int.class);
+                    if (method.getReturnType() != void.class && method.getReturnType() != boolean.class) {
+                        continue;
+                    }
+                    method.setAccessible(true);
+                    method.invoke(widget, mouseX, mouseY, button);
+                    return true;
+                } catch (NoSuchMethodException ignored) {
+                    // 继续向父类或下一个候选名查找
+                } catch (InvocationTargetException err) {
+                    LOGGER.warn("调用游戏内按钮点击方法失败：{}", describeError(err));
+                    return true;
+                } catch (ReflectiveOperationException | RuntimeException err) {
+                    LOGGER.warn("调用游戏内按钮点击方法失败：{}", describeError(err));
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void recordButtonMeta(Object widget, int x, int y, int width, int height, Runnable action) {
+        if (widget == null) {
+            return;
+        }
+        synchronized (BUTTON_META) {
+            BUTTON_META.add(new ButtonMeta(widget, x, y, width, height, action));
+        }
+    }
+
+    private static ButtonMeta findButtonMeta(double mouseX, double mouseY) {
+        List<ButtonMeta> snapshot;
+        synchronized (BUTTON_META) {
+            snapshot = new ArrayList<>(BUTTON_META);
+        }
+        for (ButtonMeta meta : snapshot) {
+            if (meta.contains(mouseX, mouseY)) {
+                return meta;
+            }
+        }
+        return null;
+    }
+
+    private static void clearButtonMeta() {
+        synchronized (BUTTON_META) {
+            BUTTON_META.clear();
+        }
+    }
+
+    private static Double invokeNoArgDouble(Object target, String name) {
+        Object value = invokeNoArg(target, name);
+        if (value instanceof Number) {
+            return ((Number) value).doubleValue();
+        }
+        return null;
+    }
+
+    private static final class ButtonMeta {
+        private final Object widget;
+        private final int x;
+        private final int y;
+        private final int width;
+        private final int height;
+        private final Runnable action;
+
+        private ButtonMeta(Object widget, int x, int y, int width, int height, Runnable action) {
+            this.widget = widget;
+            this.x = x;
+            this.y = y;
+            this.width = width;
+            this.height = height;
+            this.action = action;
+        }
+
+        private boolean contains(double mouseX, double mouseY) {
+            return mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + height;
+        }
+    }
+
     private static String screenKind(Object screen) {
         for (Class<?> type = screen.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
             String simple = type.getSimpleName();
@@ -232,6 +408,7 @@ public final class McnrClientScreenUi {
     private static void rebuild(Object screen, String kind, Object initEvent) {
         final Object eventRef = initEvent != null ? initEvent : eventForScreen(screen);
         removeAddedWidgets(screen, eventRef);
+        clearButtonMeta();
         Integer width = readIntField(screen, "width", "f_96543_");
         Integer height = readIntField(screen, "height", "f_96544_");
         if (width == null || height == null) {
@@ -241,29 +418,31 @@ public final class McnrClientScreenUi {
         List<Object> widgets = new ArrayList<>();
         int right = width - MARGIN;
         int top = MARGIN;
-        int x = right - 92;
+        int x = right - ADVANCED_WIDTH;
 
-        Object advanced = createButton("高级设置", x, top, 92, BUTTON_HEIGHT, () -> {
-            expanded = true;
+        Runnable advancedAction = () -> {
+            expanded = !expanded;
             copiedFeedback = false;
             rebuild(screen, kind, eventRef);
-        });
-        addWidget(screen, advanced, widgets, eventRef);
+        };
+        Object advanced = createButton("高级设置面板", x, top, ADVANCED_WIDTH, BUTTON_HEIGHT, advancedAction);
+        addTrackedWidget(screen, advanced, x, top, ADVANCED_WIDTH, BUTTON_HEIGHT, advancedAction, widgets, eventRef);
 
-        x -= GAP + 92;
-        Object toggle = createButton(globalEnabled ? "路由: 开" : "路由: 关", x, top, 92, BUTTON_HEIGHT, () -> {
+        x -= GAP + TOGGLE_WIDTH;
+        Runnable toggleAction = () -> {
             globalEnabled = !globalEnabled;
             sendToggle("{\"enabled\":" + globalEnabled + "}");
             rebuild(screen, kind, eventRef);
-        });
-        addWidget(screen, toggle, widgets, eventRef);
+        };
+        Object toggle = createButton(globalEnabled ? "路由: 开" : "路由: 关", x, top, TOGGLE_WIDTH, BUTTON_HEIGHT, toggleAction);
+        addTrackedWidget(screen, toggle, x, top, TOGGLE_WIDTH, BUTTON_HEIGHT, toggleAction, widgets, eventRef);
 
         if ("multiplayer".equals(kind)) {
             String server = readSelectedServer(screen);
             String mode = server == null ? "default" : SERVER_MODES.getOrDefault(server, "default");
             String serverLabel = server == null ? "本服: 未选服" : "本服: " + modeLabel(mode);
-            x -= GAP + 116;
-            Object serverButton = createButton(serverLabel, x, top, 116, BUTTON_HEIGHT, () -> {
+            x -= GAP + SERVER_WIDTH;
+            Runnable serverAction = () -> {
                 String latest = readSelectedServer(screen);
                 if (latest == null) {
                     return;
@@ -277,37 +456,27 @@ public final class McnrClientScreenUi {
                 }
                 sendToggle("{\"server\":\"" + escapeJson(latest) + "\",\"mode\":\"" + next + "\"}");
                 rebuild(screen, kind, eventRef);
-            });
-            addWidget(screen, serverButton, widgets, eventRef);
+            };
+            Object serverButton = createButton(serverLabel, x, top, SERVER_WIDTH, BUTTON_HEIGHT, serverAction);
+            addTrackedWidget(screen, serverButton, x, top, SERVER_WIDTH, BUTTON_HEIGHT, serverAction, widgets, eventRef);
         }
 
         if (expanded) {
-            int panelWidth = Math.min(440, Math.max(268, width - MARGIN * 2));
-            int panelX = width - MARGIN - panelWidth;
-            Object hint = createButton("高级配置面板通过本地浏览器打开，请选择操作",
-                    panelX, top + BUTTON_HEIGHT + 6, panelWidth, BUTTON_HEIGHT, null);
-            addWidget(screen, hint, widgets, eventRef);
-            int actionsY = top + BUTTON_HEIGHT * 2 + 10;
-            int bx = panelX;
+            int actionsY = top + BUTTON_HEIGHT + 6;
+            int openX = right - OPEN_WIDTH;
+            int copyX = openX - GAP - COPY_WIDTH;
+            Runnable copyAction = () -> {
+                if (copyToClipboard(panelUrl())) {
+                    copiedFeedback = true;
+                    rebuild(screen, kind, eventRef);
+                }
+            };
             Object copy = createButton(copiedFeedback ? "已复制地址" : "复制面板地址",
-                    bx, actionsY, 112, BUTTON_HEIGHT, () -> {
-                        if (copyToClipboard(panelUrl())) {
-                            copiedFeedback = true;
-                            rebuild(screen, kind, eventRef);
-                        }
-                    });
-            addWidget(screen, copy, widgets, eventRef);
-            bx += GAP + 112;
-            Object open = createButton("在浏览器中打开", bx, actionsY, 132, BUTTON_HEIGHT,
-                    () -> openBrowser(panelUrl()));
-            addWidget(screen, open, widgets, eventRef);
-            bx += GAP + 132;
-            Object collapse = createButton("收起", bx, actionsY, 72, BUTTON_HEIGHT, () -> {
-                expanded = false;
-                copiedFeedback = false;
-                rebuild(screen, kind, eventRef);
-            });
-            addWidget(screen, collapse, widgets, eventRef);
+                    copyX, actionsY, COPY_WIDTH, BUTTON_HEIGHT, copyAction);
+            addTrackedWidget(screen, copy, copyX, actionsY, COPY_WIDTH, BUTTON_HEIGHT, copyAction, widgets, eventRef);
+            Runnable openAction = () -> openBrowser(panelUrl());
+            Object open = createButton("在浏览器中打开", openX, actionsY, OPEN_WIDTH, BUTTON_HEIGHT, openAction);
+            addTrackedWidget(screen, open, openX, actionsY, OPEN_WIDTH, BUTTON_HEIGHT, openAction, widgets, eventRef);
         }
         if (!widgets.isEmpty()) {
             SCREEN_WIDGETS.put(screen, widgets);
@@ -317,13 +486,23 @@ public final class McnrClientScreenUi {
         }
     }
 
-    private static void addWidget(Object screen, Object widget, List<Object> collector, Object initEvent) {
+    private static void addTrackedWidget(Object screen, Object widget, int x, int y, int width, int height, Runnable action,
+            List<Object> collector, Object initEvent) {
         if (widget == null) {
             return;
         }
+        if (addWidget(screen, widget, collector, initEvent)) {
+            recordButtonMeta(widget, x, y, width, height, action);
+        }
+    }
+
+    private static boolean addWidget(Object screen, Object widget, List<Object> collector, Object initEvent) {
+        if (widget == null) {
+            return false;
+        }
         if (initEvent != null && addViaEvent(initEvent, "addListener", widget)) {
             collector.add(widget);
-            return;
+            return true;
         }
         for (Class<?> type = screen.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
             for (Method method : type.getDeclaredMethods()) {
@@ -337,7 +516,7 @@ public final class McnrClientScreenUi {
                     method.setAccessible(true);
                     method.invoke(screen, widget);
                     collector.add(widget);
-                    return;
+                    return true;
                 } catch (InvocationTargetException err) {
                     LOGGER.warn("添加游戏内按钮控件失败：{}", describeError(err));
                 } catch (ReflectiveOperationException | RuntimeException err) {
@@ -346,6 +525,7 @@ public final class McnrClientScreenUi {
             }
         }
         LOGGER.warn("向界面添加按钮控件失败：未找到可用的 Screen 注入方法");
+        return false;
     }
 
     private static boolean isWidgetAddMethod(Method method) {
