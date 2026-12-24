@@ -74,7 +74,12 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 10px; }
 .domain-group { border: 1px solid var(--border); padding: 8px 10px; margin: 8px 0; }
 .domain-group .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
 .domain-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 0; border-top: 1px dashed var(--border); }
-.domain-item code { font-size: 12px; }
+.domain-info { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.domain-item code { font-size: 12px; word-break: break-all; }
+.domain-desc { color: var(--muted); font-size: 11px; line-height: 1.35; word-break: break-all; }
+.target-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 240px; }
+.target-host { word-break: break-all; }
+.target-desc { color: var(--muted); font-size: 11px; line-height: 1.3; word-break: break-all; }
 .priority-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin-top: 10px; font-size: 12px; }
 .priority-legend div { border: 1px solid var(--border); padding: 6px 8px; }
 .speed-value { cursor: pointer; border: 2px solid var(--border); background: #0b0f0b; padding: 2px 8px; color: var(--gold); font-size: 13px; }
@@ -226,11 +231,59 @@ let latestStats = null;
 let speedUnit = 'KB/s';
 
 const DOMAIN_GROUPS = [
-  ['微软 / Xbox 认证', ['login.live.com', 'login.microsoftonline.com', 'user.auth.xboxlive.com', 'xsts.auth.xboxlive.com', 'sisu.xboxlive.com', 'auth.xboxlive.com']],
-  ['Mojang / MC 账号与会话', ['api.minecraftservices.com', 'sessionserver.mojang.com', 'authserver.mojang.com', 'api.mojang.com', 'launchermeta.mojang.com', 'piston-meta.mojang.com', 'piston-data.mojang.com']],
-  ['皮肤 / 披风与资源 CDN', ['textures.minecraft.net', 'resources.download.minecraft.net', 'libraries.minecraft.net', 'assets.mojang.com', 'snoop.minecraft.net']],
-  ['Realms 领域', ['pc.realms.minecraft.net', 'pocket.realms.minecraft.net', '*.realms.minecraft.net']],
-  ['Forge 与 Mod 源', ['files.minecraftforge.net', 'maven.minecraftforge.net', 'api.modrinth.com', 'cdn.modrinth.com', 'api.curseforge.com', 'edge.forgecdn.net']]
+  {
+    name: '微软 / Xbox 认证',
+    items: [
+      { domain: 'login.live.com', desc: '微软账号登录与令牌签发' },
+      { domain: 'login.microsoftonline.com', desc: '微软统一身份认证与 OAuth' },
+      { domain: 'user.auth.xboxlive.com', desc: 'Xbox Live 用户身份认证' },
+      { domain: 'xsts.auth.xboxlive.com', desc: 'Xbox XSTS 授权令牌签发' },
+      { domain: 'sisu.xboxlive.com', desc: 'Xbox 设备与账号设置服务' },
+      { domain: 'auth.xboxlive.com', desc: '旧版 Xbox Live 认证入口' }
+    ]
+  },
+  {
+    name: 'Mojang / MC 账号与会话',
+    items: [
+      { domain: 'api.minecraftservices.com', desc: '微软正版令牌与权限接口' },
+      { domain: 'sessionserver.mojang.com', desc: '正版进服会话验证与档案' },
+      { domain: 'authserver.mojang.com', desc: '旧版 Mojang 登录认证' },
+      { domain: 'api.mojang.com', desc: 'Mojang 账号与 UUID 查询' },
+      { domain: 'launchermeta.mojang.com', desc: '启动器版本元数据' },
+      { domain: 'piston-meta.mojang.com', desc: '版本清单与资源索引' },
+      { domain: 'piston-data.mojang.com', desc: '游戏核心与资源包下载' },
+      { domain: '*.telemetry.minecraft.net', desc: '原版遥测数据上报' }
+    ]
+  },
+  {
+    name: '皮肤 / 披风与资源 CDN',
+    items: [
+      { domain: 'textures.minecraft.net', desc: '玩家皮肤与披风贴图' },
+      { domain: 'resources.download.minecraft.net', desc: '原版音效与资源文件下载' },
+      { domain: 'libraries.minecraft.net', desc: '游戏运行库与原生库下载' },
+      { domain: 'assets.mojang.com', desc: '旧版游戏资源与声音文件' },
+      { domain: 'snoop.minecraft.net', desc: '游戏内行为遥测数据上报' }
+    ]
+  },
+  {
+    name: 'Realms 领域',
+    items: [
+      { domain: 'pc.realms.minecraft.net', desc: 'Java 版 Realms 领域加入与配置' },
+      { domain: 'pocket.realms.minecraft.net', desc: '基岩版 Realms 领域服务' },
+      { domain: '*.realms.minecraft.net', desc: 'Realms 领域全部子域兜底' }
+    ]
+  },
+  {
+    name: 'Forge 与 Mod 源',
+    items: [
+      { domain: 'files.minecraftforge.net', desc: 'Forge 版本检查与文件' },
+      { domain: 'maven.minecraftforge.net', desc: 'Forge 依赖库下载' },
+      { domain: 'api.modrinth.com', desc: 'Modrinth 模组接口查询' },
+      { domain: 'cdn.modrinth.com', desc: 'Modrinth 模组文件 CDN 下载' },
+      { domain: 'api.curseforge.com', desc: 'CurseForge 模组接口查询' },
+      { domain: 'edge.forgecdn.net', desc: 'CurseForge 与 Forge 文件 CDN' }
+    ]
+  }
 ];
 
 async function api(path, options = {}) {
@@ -378,10 +431,58 @@ function setDomainOutbound(domain, mode) {
   }
 }
 
+const TRAFFIC_DESC = {
+  mc_game_play: 'MC 联机主连接',
+  mc_status_ping: 'MC 列表测速',
+  asset_download: '资源包/资产下载'
+};
+
+function stripTargetPort(target) {
+  let host = String(target || '').trim().toLowerCase();
+  if (!host) return '';
+  if (host.startsWith('[')) {
+    const end = host.indexOf(']');
+    if (end > 0) return host.slice(1, end);
+  }
+  const firstColon = host.indexOf(':');
+  if (firstColon > 0 && firstColon === host.lastIndexOf(':')) return host.slice(0, firstColon);
+  return host;
+}
+
+function lookupDomainDesc(host) {
+  let wildcardDesc = '';
+  let wildcardLength = -1;
+  for (const groupDef of DOMAIN_GROUPS) {
+    for (const entry of groupDef.items) {
+      const pattern = entry.domain.toLowerCase();
+      if (pattern.startsWith('*.')) {
+        const suffix = pattern.slice(1);
+        if (host.endsWith(suffix) && host.length > suffix.length && suffix.length > wildcardLength) {
+          wildcardDesc = entry.desc;
+          wildcardLength = suffix.length;
+        }
+      } else if (pattern === host) {
+        return entry.desc;
+      }
+    }
+  }
+  return wildcardDesc;
+}
+
+function describeTarget(target, trafficType) {
+  const host = stripTargetPort(target);
+  const matched = host ? lookupDomainDesc(host) : '';
+  if (matched) return matched;
+  return TRAFFIC_DESC[String(trafficType || '').toLowerCase()] || '';
+}
+
 function renderDomains() {
   const container = document.getElementById('domainGroups');
   container.innerHTML = '';
-  for (const [groupName, domains] of DOMAIN_GROUPS) {
+  for (const groupDef of DOMAIN_GROUPS) {
+    const groupName = groupDef.name;
+    const items = groupDef.items;
+    const domains = items.map(entry => entry.domain);
     const group = document.createElement('div');
     group.className = 'domain-group';
     const head = document.createElement('div');
@@ -408,11 +509,18 @@ function renderDomains() {
     actions.append(allProxy, allDirect);
     head.append(title, actions);
     group.appendChild(head);
-    for (const domain of domains) {
+    for (const entry of items) {
+      const domain = entry.domain;
       const item = document.createElement('div');
       item.className = 'domain-item';
+      const info = document.createElement('div');
+      info.className = 'domain-info';
       const name = document.createElement('code');
       name.textContent = domain;
+      const desc = document.createElement('span');
+      desc.className = 'domain-desc';
+      desc.textContent = entry.desc;
+      info.append(name, desc);
       const mode = domainOutbound(domain);
       const toggle = document.createElement('button');
       toggle.className = 'small' + (mode === 'proxy' ? ' active' : '');
@@ -422,7 +530,7 @@ function renderDomains() {
         setSaveState('未保存');
         renderDomains();
       };
-      item.append(name, toggle);
+      item.append(info, toggle);
       group.appendChild(item);
     }
     container.appendChild(group);
@@ -593,9 +701,12 @@ function renderStats(stats) {
     const time = new Date(log.timestamp_ms).toLocaleTimeString();
     const mode = log.via_proxy ? '代理' : (String(log.outbound).toLowerCase() === 'reject' ? '拒绝' : '直连');
     const modeClass = log.via_proxy ? 'proxy' : (mode === '拒绝' ? 'reject' : 'direct');
+    const targetDesc = describeTarget(log.target, log.traffic_type);
+    const targetHtml = '<div class="target-cell"><span class="target-host">' + escapeHtml(log.target) + '</span>'
+      + (targetDesc ? '<span class="target-desc">' + escapeHtml(targetDesc) + '</span>' : '') + '</div>';
     row.innerHTML =
       '<td>' + time + '</td>' +
-      '<td>' + escapeHtml(log.target) + '</td>' +
+      '<td>' + targetHtml + '</td>' +
       '<td><span class="tag ' + modeClass + '">' + mode + '</span> ' + escapeHtml(log.outbound) + '</td>' +
       '<td>' + escapeHtml(log.protocol) + '</td>' +
       '<td>' + escapeHtml(log.priority) + '</td>' +
@@ -634,6 +745,30 @@ function formatStamp(date) {
     + ' ' + pad2(date.getHours()) + ':' + pad2(date.getMinutes()) + ':' + pad2(date.getSeconds());
 }
 
+const OUTBOUND_SHORT = { direct: 'D', game_socks5: 'G', download_socks5: 'DL', reject: 'R' };
+const PROTOCOL_SHORT = { tcp: 'T', udp: 'U', socks5: 'S5', http: 'H' };
+const STATUS_SHORT = { active: 'A', closed: 'C', failed: 'F', rejected: 'R' };
+const TRAFFIC_SHORT = { mc_game_play: 'play', mc_status_ping: 'ping', asset_download: 'asset', unknown: '-' };
+
+function compactLookup(map, value) {
+  const key = String(value ?? '').trim().toLowerCase();
+  if (!key) return '-';
+  return map[key] || key;
+}
+
+function compactOutbound(name, viaProxy) {
+  const key = String(name || 'direct').trim().toLowerCase();
+  const code = OUTBOUND_SHORT[key] || key;
+  return (viaProxy && code !== 'R') ? code + '+' : code;
+}
+
+function compactBytes(value) {
+  const num = Number(value) || 0;
+  if (num < 1024) return String(num);
+  if (num < 1048576) return String(Number((num / 1024).toFixed(1))) + 'K';
+  return String(Number((num / 1048576).toFixed(2))) + 'M';
+}
+
 function compactRuleCond(rule) {
   const parts = [];
   if ((rule.domains || []).length) parts.push('d=' + rule.domains.join(','));
@@ -647,39 +782,60 @@ function buildDiagnosticsText() {
   const now = new Date();
   const stats = latestStats || {};
   const lines = [];
-  lines.push('#MCNR_DIAG ' + formatStamp(now));
+  const legend = 'out:D=direct,G=game_socks5,DL=download_socks5,R=reject,+代理;st:A/C/F/R;p:T/U/S5/H';
+  lines.push('#MCNR_DIAG ' + formatStamp(now) + ' (' + legend + ')');
   const cfg = config || {};
   const general = cfg.general || {};
   const qos = cfg.qos || {};
-  const outboundEntries = Object.entries(cfg.outbounds || {}).map(([name, item]) => {
-    const addr = (item.address || '').trim();
-    const type = (item.type || 'direct').toLowerCase();
-    return name + ':' + type + '@' + (addr || '-');
-  });
+  const outboundEntries = Object.entries(cfg.outbounds || {})
+    .filter(([name, item]) => {
+      const type = (item.type || 'direct').toLowerCase();
+      const addr = (item.address || '').trim();
+      return !(name === 'direct' && type === 'direct' && !addr);
+    })
+    .map(([name, item]) => {
+      const addr = (item.address || '').trim();
+      const type = (item.type || 'direct').toLowerCase();
+      return name + ':' + type + '@' + (addr || '-');
+    });
   const overrideEntries = Object.entries(cfg.server_overrides || {}).map(([host, mode]) => host + '=' + mode);
   const rules = cfg.rules || [];
   const defOut = rules.length ? (rules[rules.length - 1].outbound || 'direct') : 'direct';
-  lines.push('[CFG] en=' + (general.enabled === false ? '0' : '1') + ' def=' + defOut
+  lines.push('[CFG] en=' + (general.enabled === false ? '0' : '1') + ' def=' + compactOutbound(defOut, false)
     + ' p2=' + (qos.p2_limit_kbps_when_p0_active ?? '') + ' p3=' + (qos.p3_limit_kbps_when_p0_active ?? '')
     + ' cool=' + (qos.p0_cooldown_ms ?? '')
     + ' out={' + outboundEntries.join(',') + '}'
     + ' ovr={' + overrideEntries.join(',') + '}');
   const ruleText = rules.map((rule, index) => index + ':' + compactRuleCond(rule) + '->'
-    + (rule.outbound || 'direct') + '(' + (rule.priority || 'P3') + ')').join(';');
+    + compactOutbound(rule.outbound || 'direct', false) + '(' + (rule.priority || 'P3') + ')').join(';');
   lines.push('[RULES] ' + ruleText);
   const types = stats.traffic_types || {};
   const typeText = Object.entries(types).map(([key, value]) => key + ':' + value).join(',');
   lines.push('[SUM] p0=' + (stats.active_p0 ?? 0) + ' up=' + (stats.total_up_bytes ?? 0)
     + ' down=' + (stats.total_down_bytes ?? 0) + ' types={' + typeText + '}');
-  lines.push('[CONN] mod|out|pri|act|up|down');
+  lines.push('[CONN] mod|out|pri|act|up/dn');
   for (const conn of (stats.connections || [])) {
-    lines.push([conn.mod, conn.outbound, conn.priority, conn.active, conn.up_bytes, conn.down_bytes].join('|'));
+    const modKey = String(conn.mod ?? '').trim().toLowerCase();
+    const modCode = modKey === 'minecraft' ? 'mc' : (modKey === 'unknown' || !modKey ? '-' : String(conn.mod));
+    lines.push([
+      modCode,
+      compactOutbound(conn.outbound, Boolean(conn.via_proxy)),
+      conn.priority || '-',
+      conn.active ? 1 : 0,
+      compactBytes(conn.up_bytes) + '/' + compactBytes(conn.down_bytes)
+    ].join('|'));
   }
-  lines.push('[LOGS] id|t|target|type|proto|out|px|pri|st|up|down');
+  lines.push('[LOGS] t|target|type|p|out|pri|st|up/dn');
   for (const log of (stats.logs || [])) {
     lines.push([
-      log.id, formatClock(log.timestamp_ms), log.target, log.traffic_type, log.protocol,
-      log.outbound, log.via_proxy ? 1 : 0, log.priority, log.status, log.up_bytes, log.down_bytes
+      formatClock(log.timestamp_ms),
+      log.target,
+      compactLookup(TRAFFIC_SHORT, log.traffic_type),
+      compactLookup(PROTOCOL_SHORT, log.protocol),
+      compactOutbound(log.outbound, Boolean(log.via_proxy)),
+      log.priority || '-',
+      compactLookup(STATUS_SHORT, log.status),
+      compactBytes(log.up_bytes) + '/' + compactBytes(log.down_bytes)
     ].join('|'));
   }
   return lines.join('\n');

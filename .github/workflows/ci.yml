@@ -135,6 +135,8 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10"
+          # 跳过 post-action 自动缓存清理触发的额外 Gradle 进程，确保本 Job 仅出现一次 Gradle 构建调用
+          cache-cleanup: never
 
       - name: 阻断门禁（禁止 net.minecraft.* 与 net.minecraftforge.* 依赖）
         if: steps.check.outputs.java == 'true'
@@ -169,17 +171,16 @@ jobs:
             exit 1
           fi
           echo "侧车路径：${sidecar}"
+          gradle_tasks=(":common:test")
           if [ -f "forge/build.gradle" ]; then
-            echo "检测到 :forge 模块，执行 :common:test 与 :forge:build"
-            gradle :common:test :forge:build \
-              "-Dmcnr.sidecar.path=${sidecar}" \
-              --no-daemon --stacktrace
+            echo "检测到 :forge 模块，单次 Gradle 调用执行 :common:test 与 :forge:build"
+            gradle_tasks+=(":forge:build")
           else
             echo "尚未创建 :forge 模块，仅执行 :common:test"
-            gradle :common:test \
-              "-Dmcnr.sidecar.path=${sidecar}" \
-              --no-daemon --stacktrace
           fi
+          gradle "${gradle_tasks[@]}" \
+            "-Dmcnr.sidecar.path=${sidecar}" \
+            --no-daemon --stacktrace
 
       - name: 上传 Forge Mod 打包产物
         if: steps.check.outputs.java == 'true'
