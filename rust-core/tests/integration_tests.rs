@@ -884,10 +884,12 @@ p3_max_concurrent = 4\np0_cooldown_ms = 200\n\n\
 // ---------------------------------------------------------------------------
 
 fn extract_json_u64_after(text: &str, anchor: &str, key: &str) -> Option<u64> {
-    let start = text.find(anchor)?;
-    let tail = &text[start..];
-    let key_index = tail.find(key)? + key.len();
-    let rest = tail[key_index..].trim_start_matches(':');
+    let anchor_pos = text.find(anchor)?;
+    let object_start = text[..anchor_pos].rfind('{')?;
+    let object_end = text[anchor_pos..].find('}')? + anchor_pos;
+    let object = &text[object_start..=object_end];
+    let key_index = object.find(key)? + key.len();
+    let rest = object[key_index..].trim_start_matches(':');
     let digits: String = rest.chars().take_while(|ch| ch.is_ascii_digit()).collect();
     digits.parse::<u64>().ok()
 }
