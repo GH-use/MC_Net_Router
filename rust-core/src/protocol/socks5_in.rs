@@ -12,7 +12,8 @@ use crate::config::MatchContext;
 use crate::protocol::sniffer;
 use crate::router::Router;
 
-const SNIFF_TIMEOUT: Duration = Duration::from_millis(150);
+// 纯 IP 目标放宽至 350ms：客户端首包到达即返回，仅覆盖冷启动首次 TLS 初始化耗时。
+const SNIFF_TIMEOUT: Duration = Duration::from_millis(350);
 
 /// 处理一条 SOCKS5 入站连接。
 pub async fn handle(mut stream: TcpStream, router: Arc<Router>, peer: SocketAddr) -> io::Result<()> {

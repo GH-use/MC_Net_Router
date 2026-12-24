@@ -421,14 +421,38 @@ function domainOutbound(domain) {
   return rule ? ((rule.outbound || '').toLowerCase() === 'direct' ? 'direct' : 'proxy') : 'direct';
 }
 
+function stripDomainFromOtherRules(domain, keepRule) {
+  config.rules = (config.rules || []).filter(rule => {
+    if (rule === keepRule) return true;
+    if (!Array.isArray(rule.domains)) return true;
+    rule.domains = rule.domains.filter(item => item !== domain);
+    return rule.domains.length > 0;
+  });
+}
+
 function setDomainOutbound(domain, mode) {
   const outbound = mode === 'proxy' ? 'game_socks5' : 'direct';
+  if (!Array.isArray(config.rules)) config.rules = [];
   let rule = findDomainRule(domain);
+  let priority = 'P1';
   if (rule) {
-    rule.outbound = outbound;
-  } else {
-    config.rules.unshift({ name: '快捷域名分流 ' + domain, domains: [domain], priority: 'P1', outbound });
+    priority = rule.priority || 'P1';
+    if (Array.isArray(rule.domains) && rule.domains.length > 1) {
+      rule.domains = rule.domains.filter(item => item !== domain);
+      if (rule.domains.length === 0) {
+        config.rules = config.rules.filter(item => item !== rule);
+      }
+      rule = null;
+    } else {
+      rule.domains = [domain];
+      rule.outbound = outbound;
+    }
   }
+  if (!rule) {
+    rule = { name: '快捷域名分流 ' + domain, domains: [domain], priority, outbound };
+    config.rules.unshift(rule);
+  }
+  stripDomainFromOtherRules(domain, rule);
 }
 
 const TRAFFIC_DESC = {

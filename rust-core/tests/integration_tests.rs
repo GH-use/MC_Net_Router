@@ -1144,3 +1144,40 @@ p3_max_concurrent = 4\np0_cooldown_ms = 200\n\n\
     assert!(stats.contains("\"via_proxy\":true"), "命中代理规则应标记 via_proxy=true：{stats}");
     drop(stream);
 }
+
+// ---------------------------------------------------------------------------
+// 场景 13：纯 IP SOCKS5 未命中域名规则的 TLS SNI 仍展示真实域名
+// ---------------------------------------------------------------------------
+
+#[test]
+fn scenario_13_socks5_pure_ip_unlisted_sni_direct_log_target() {
+    let echo = spawn_echo_server();
+    let rules = "[[rules]]\nname = \"兜底直连\"\npriority = \"P3\"\noutbound = \"direct\"\n";
+    let sidecar = start_sidecar(&base_config(rules));
+
+    let mut stream = connect_proxy(sidecar.proxy_port);
+    stream.write_all(&[0x05, 0x01, 0x00]).expect("写出 SOCKS5 握手失败");
+    assert_eq!(read_exact_or_panic(&mut stream, 2), vec![0x05, 0x00], "SOCKS5 方法协商应通过");
+    let mut connect = vec![0x05, 0x01, 0x00, 0x01];
+    connect.extend_from_slice(&[127, 0, 0, 1]);
+    connect.extend_from_slice(&echo.port().to_be_bytes());
+    stream.write_all(&connect).expect("写出 SOCKS5 CONNECT 失败");
+    let response = read_exact_or_panic(&mut stream, 10);
+    assert_eq!(response[1], 0x00, "两阶段策略应先回复成功以接收首包");
+
+    let hello = build_tls_client_hello("unlisted.example.org");
+    stream.write_all(&hello).expect("写出 TLS ClientHello 失败");
+    std::thread::sleep(Duration::from_millis(400));
+
+    let stats = api_request(sidecar.api_port, &sidecar.token, "GET", "/stats", "")
+        .expect("读取统计失败");
+    let anchor = format!("\"target\":\"unlisted.example.org:{}\"", echo.port());
+    assert!(
+        stats.contains(&anchor),
+        "未命中域名规则的 TLS SNI 日志目标仍应展示真实域名：{stats}"
+    );
+    assert!(stats.contains("\"priority\":\"P3\""), "未命中规则应走默认 P3：{stats}");
+    assert!(stats.contains("\"outbound\":\"direct\""), "默认出口应为 direct：{stats}");
+    assert!(stats.contains("\"via_proxy\":false"), "直连日志应标记 via_proxy=false：{stats}");
+    drop(stream);
+}

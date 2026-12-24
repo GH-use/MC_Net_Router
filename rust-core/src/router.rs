@@ -514,8 +514,21 @@ impl Router {
         let sniffed_is_domain = sniffed_host
             .map(|host| host.parse::<std::net::IpAddr>().is_err())
             .unwrap_or(false);
+        let sniffed_from_mc_handshake = matches!(
+            traffic_type,
+            Some(TrafficType::McGamePlay) | Some(TrafficType::McStatusPing)
+        );
+        // 仅 MC Handshake 的 server_address 可能受 rDNS PTR 污染，未命中覆盖/域名规则时回退纯 IP；
+        // TLS SNI / HTTP Host 无论是否命中规则，日志均直接展示嗅探到的真实域名。
         let display_host = match sniffed_host {
-            Some(host) if !(target_is_ip && sniffed_is_domain && !matched_via_sniff) => host,
+            Some(host)
+                if !(sniffed_from_mc_handshake
+                    && target_is_ip
+                    && sniffed_is_domain
+                    && !matched_via_sniff) =>
+            {
+                host
+            }
             _ => target_host,
         };
         let target = format!("{}:{}", display_host, ctx.port.unwrap_or(0));
