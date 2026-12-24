@@ -503,7 +503,7 @@ public final class SidecarManager {
                 }
             }
             Files.deleteIfExists(path);
-        } catch (IOException | SecurityException | RuntimeException ignored) {
+        } catch (IOException | RuntimeException ignored) {
             // 旧版本进程仍占用文件时静默跳过，不影响当前启动
         }
     }
