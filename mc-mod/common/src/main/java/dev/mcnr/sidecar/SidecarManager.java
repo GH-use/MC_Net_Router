@@ -223,6 +223,8 @@ public final class SidecarManager {
                         child.destroyForcibly();
                     }
                 }
+                // 在 Windows 上给系统短暂时间释放已终止进程的可执行文件映射与句柄
+                Thread.sleep(100);
             } catch (InterruptedException err) {
                 Thread.currentThread().interrupt();
                 child.destroyForcibly();
