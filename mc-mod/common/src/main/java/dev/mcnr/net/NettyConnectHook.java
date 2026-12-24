@@ -57,7 +57,7 @@ public final class NettyConnectHook {
             public ChannelFuture connect() {
                 return bootstrap.connect(remoteAddress);
             }
-        }, new ConnectAction() {
+        }, new ProxyConnectAction() {
             @Override
             public ChannelFuture connect(int proxyPort) {
                 return bootstrap.connect(new InetSocketAddress(LOOPBACK_HOST, proxyPort));
@@ -73,7 +73,7 @@ public final class NettyConnectHook {
             public ChannelFuture connect() {
                 return bootstrap.connect(remoteAddress, localAddress);
             }
-        }, new ConnectAction() {
+        }, new ProxyConnectAction() {
             @Override
             public ChannelFuture connect(int proxyPort) {
                 return bootstrap.connect(new InetSocketAddress(LOOPBACK_HOST, proxyPort), localAddress);
@@ -89,7 +89,7 @@ public final class NettyConnectHook {
             public ChannelFuture connect() {
                 return bootstrap.connect(inetHost, inetPort);
             }
-        }, new ConnectAction() {
+        }, new ProxyConnectAction() {
             @Override
             public ChannelFuture connect(int proxyPort) {
                 return bootstrap.connect(LOOPBACK_HOST, proxyPort);
@@ -105,7 +105,7 @@ public final class NettyConnectHook {
             public ChannelFuture connect() {
                 return bootstrap.connect(inetHost, inetPort);
             }
-        }, new ConnectAction() {
+        }, new ProxyConnectAction() {
             @Override
             public ChannelFuture connect(int proxyPort) {
                 return bootstrap.connect(LOOPBACK_HOST, proxyPort);
@@ -131,7 +131,7 @@ public final class NettyConnectHook {
 
     /** 将所有重载统一归结为重定向或直连。 */
     private static ChannelFuture redirectOrDirect(Bootstrap bootstrap, HostPort target, ConnectAction direct,
-            ConnectAction redirected) {
+            ProxyConnectAction redirected) {
         RouteProvider provider = currentRoute();
         int proxyPort = provider.proxyPort();
         int apiPort = provider.apiPort();
@@ -235,10 +235,10 @@ public final class NettyConnectHook {
 
     private interface ConnectAction {
         ChannelFuture connect();
+    }
 
-        default ChannelFuture connect(int proxyPort) {
-            return connect();
-        }
+    private interface ProxyConnectAction {
+        ChannelFuture connect(int proxyPort);
     }
 
     private static final class HostPort {
