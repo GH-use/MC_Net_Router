@@ -1058,3 +1058,86 @@ p3_max_concurrent = 4\np0_cooldown_ms = 200\n\n\
     drop(login);
     drop(pinger);
 }
+
+// ---------------------------------------------------------------------------
+// 场景 12：SOCKS5 纯 IP 目标两阶段 TLS SNI 嗅探命中域名规则
+// ---------------------------------------------------------------------------
+
+fn build_tls_client_hello(sni: &str) -> Vec<u8> {
+    let host = sni.as_bytes();
+    let mut sni_entry = Vec::new();
+    sni_entry.push(0x00);
+    sni_entry.extend_from_slice(&(host.len() as u16).to_be_bytes());
+    sni_entry.extend_from_slice(host);
+    let mut server_name_list = Vec::new();
+    server_name_list.extend_from_slice(&(sni_entry.len() as u16).to_be_bytes());
+    server_name_list.extend_from_slice(&sni_entry);
+    let mut ext = Vec::new();
+    ext.extend_from_slice(&0x0000u16.to_be_bytes());
+    ext.extend_from_slice(&(server_name_list.len() as u16).to_be_bytes());
+    ext.extend_from_slice(&server_name_list);
+    let mut extensions = Vec::new();
+    extensions.extend_from_slice(&(ext.len() as u16).to_be_bytes());
+    extensions.extend_from_slice(&ext);
+
+    let mut body = Vec::new();
+    body.extend_from_slice(&[0x03, 0x03]);
+    body.extend_from_slice(&[0u8; 32]);
+    body.push(0);
+    body.extend_from_slice(&0x0002u16.to_be_bytes());
+    body.extend_from_slice(&[0x13, 0x01]);
+    body.push(1);
+    body.push(0);
+    body.extend_from_slice(&extensions);
+
+    let mut handshake = Vec::new();
+    handshake.push(0x01);
+    handshake.push(((body.len() >> 16) & 0xFF) as u8);
+    handshake.push(((body.len() >> 8) & 0xFF) as u8);
+    handshake.push((body.len() & 0xFF) as u8);
+    handshake.extend_from_slice(&body);
+
+    let mut record = Vec::new();
+    record.push(0x16);
+    record.extend_from_slice(&[0x03, 0x01]);
+    record.extend_from_slice(&(handshake.len() as u16).to_be_bytes());
+    record.extend_from_slice(&handshake);
+    record
+}
+
+#[test]
+fn scenario_12_socks5_pure_ip_sni_rule_and_log_target() {
+    let echo = spawn_echo_server();
+    let config = "[general]\nfail_open = true\nlog_level = \"warn\"\n\n\
+[qos]\np2_limit_kbps_when_p0_active = 2048\np3_limit_kbps_when_p0_active = 512\n\
+p3_max_concurrent = 4\np0_cooldown_ms = 200\n\n\
+[outbounds.direct]\ntype = \"direct\"\n\n\
+[outbounds.game_socks5]\ntype = \"socks5\"\naddress = \"127.0.0.1:1\"\n\n\
+[[rules]]\nname = \"Mojang 登录域名\"\ndomains = [\"api.minecraftservices.com\"]\npriority = \"P1\"\noutbound = \"game_socks5\"\n\n\
+[[rules]]\nname = \"兜底\"\npriority = \"P3\"\noutbound = \"direct\"\n";
+    let sidecar = start_sidecar(config);
+
+    let mut stream = connect_proxy(sidecar.proxy_port);
+    stream.write_all(&[0x05, 0x01, 0x00]).expect("写出 SOCKS5 握手失败");
+    assert_eq!(read_exact_or_panic(&mut stream, 2), vec![0x05, 0x00], "SOCKS5 方法协商应通过");
+    let mut connect = vec![0x05, 0x01, 0x00, 0x01];
+    connect.extend_from_slice(&[127, 0, 0, 1]);
+    connect.extend_from_slice(&echo.port().to_be_bytes());
+    stream.write_all(&connect).expect("写出 SOCKS5 CONNECT 失败");
+    let response = read_exact_or_panic(&mut stream, 10);
+    assert_eq!(response[0], 0x05, "应返回 SOCKS5 应答版本 5");
+    assert_eq!(response[1], 0x00, "两阶段策略应先回复成功以接收首包");
+
+    let hello = build_tls_client_hello("api.minecraftservices.com");
+    stream.write_all(&hello).expect("写出 TLS ClientHello 失败");
+    std::thread::sleep(Duration::from_millis(320));
+
+    let stats = api_request(sidecar.api_port, &sidecar.token, "GET", "/stats", "")
+        .expect("读取统计失败");
+    let anchor = format!("\"target\":\"api.minecraftservices.com:{}\"", echo.port());
+    assert!(stats.contains(&anchor), "纯 IP SOCKS5 嗅探 SNI 后日志应展示域名目标：{stats}");
+    assert!(stats.contains("\"priority\":\"P1\""), "应命中 P1 域名规则：{stats}");
+    assert!(stats.contains("\"protocol\":\"SOCKS5\""), "连接日志协议应为 SOCKS5：{stats}");
+    assert!(stats.contains("\"via_proxy\":true"), "命中代理规则应标记 via_proxy=true：{stats}");
+    drop(stream);
+}

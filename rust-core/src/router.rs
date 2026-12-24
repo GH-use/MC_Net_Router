@@ -421,8 +421,6 @@ impl Router {
         };
         let traffic_type = ctx.traffic_type.and_then(traffic_type_from_str);
         let sniffed_host = ctx.mc_host.map(str::trim).filter(|host| !host.is_empty());
-        let display_host = sniffed_host.unwrap_or_else(|| ctx.host.unwrap_or("unknown"));
-        let target = format!("{}:{}", display_host, ctx.port.unwrap_or(0));
         let log_protocol = if ctx.inbound.is_empty() {
             ctx.protocol.to_ascii_uppercase()
         } else {
@@ -434,19 +432,24 @@ impl Router {
             Priority::P3
         };
         let mut outbound = "direct".to_string();
+        let mut matched_via_sniff = false;
         if !config.general.enabled {
             priority = Priority::P3;
             outbound = "direct".to_string();
         } else {
             let mut override_hit = None;
             if let Some(port) = ctx.port {
-                for candidate in [ctx.host, sniffed_host].into_iter().flatten() {
+                for (candidate, from_sniff) in [(ctx.host, false), (sniffed_host, true)] {
+                    let Some(candidate) = candidate else {
+                        continue;
+                    };
                     let trimmed = candidate.trim();
                     if trimmed.is_empty() {
                         continue;
                     }
                     if let Some(value) = config.server_override(trimmed, port) {
                         override_hit = Some(value);
+                        matched_via_sniff = from_sniff;
                         break;
                     }
                 }
@@ -477,6 +480,9 @@ impl Router {
                                 mc_host: None,
                             };
                             matched = config.match_rule(&alias);
+                            if let Some(rule) = matched {
+                                matched_via_sniff = !rule.domains.is_empty();
+                            }
                         }
                     }
                 }
@@ -492,6 +498,20 @@ impl Router {
         }
         let outbound = effective_outbound(&config, &outbound);
         let via_proxy = via_proxy_outbound(&outbound);
+        let target_host = ctx
+            .host
+            .map(str::trim)
+            .filter(|host| !host.is_empty())
+            .unwrap_or("unknown");
+        let target_is_ip = target_host.parse::<std::net::IpAddr>().is_ok();
+        let sniffed_is_domain = sniffed_host
+            .map(|host| host.parse::<std::net::IpAddr>().is_err())
+            .unwrap_or(false);
+        let display_host = match sniffed_host {
+            Some(host) if !(target_is_ip && sniffed_is_domain && !matched_via_sniff) => host,
+            _ => target_host,
+        };
+        let target = format!("{}:{}", display_host, ctx.port.unwrap_or(0));
         ConnectionPlan {
             mod_id,
             priority,

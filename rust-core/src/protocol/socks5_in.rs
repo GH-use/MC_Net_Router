@@ -1,7 +1,7 @@
 //! 本地 SOCKS5 入站服务端（RFC 1928，仅无认证 + `CONNECT`）。
 
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -57,14 +57,39 @@ pub async fn handle(mut stream: TcpStream, router: Arc<Router>, peer: SocketAddr
         return Ok(());
     }
 
-    // 先应答成功：客户端收到应答后才会发送首包，随后我们才能做非破坏嗅探
-    reply(&mut stream, 0x00, 0).await?;
-
-    let sniff = sniffer::sniff_stream(&stream, 4096, SNIFF_TIMEOUT).await;
+    let is_ip_target = host.parse::<IpAddr>().is_ok();
     let tag = router.tags().take(&host, port);
     let mod_id = match tag {
         Some(entry) => entry.mod_id,
         None => "unknown".to_string(),
+    };
+    if is_ip_target {
+        // 纯 IP 目标：先确认未命中显式 reject，再回复成功以便嗅探首包域名
+        let pre_plan = router
+            .decide(&MatchContext {
+                host: Some(host.as_str()),
+                port: Some(port),
+                mod_id: mod_id.as_str(),
+                traffic_type: None,
+                protocol: "tcp",
+                inbound: "SOCKS5",
+                mc_host: None,
+            })
+            .await;
+        if pre_plan.is_reject() {
+            router.log_rejected(&pre_plan);
+            reply(&mut stream, 0x02, 0).await?;
+            return Ok(());
+        }
+    }
+    // 先应答成功：客户端收到应答后才会发送首包，随后我们才能做非破坏嗅探
+    reply(&mut stream, 0x00, 0).await?;
+
+    let sniff = sniffer::sniff_stream(&stream, 4096, SNIFF_TIMEOUT).await;
+    let sniffed_host = if is_ip_target {
+        sniff.best_host().map(str::to_string)
+    } else {
+        None
     };
     let traffic_type = sniff.traffic_type.map(|kind| kind.as_str());
     let plan = router
@@ -75,9 +100,13 @@ pub async fn handle(mut stream: TcpStream, router: Arc<Router>, peer: SocketAddr
             traffic_type,
             protocol: "tcp",
             inbound: "SOCKS5",
-            mc_host: None,
+            mc_host: sniffed_host.as_deref(),
         })
         .await;
+    if plan.is_reject() {
+        router.log_rejected(&plan);
+        return Ok(());
+    }
 
     let connection = router.begin(plan).await;
     let upstream = match connection.connect_tcp(&host, port).await {
