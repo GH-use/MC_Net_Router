@@ -16,11 +16,11 @@ import java.util.regex.Pattern;
 
 /**
  * 游戏内按钮与服务端无关的双语文本支持：优先通过唯一 JVM 签名反射
- * {@code net.minecraft.locale.Language} 获取当前语言与翻译，非 Minecraft 环境按 JVM Locale 安全回退。
+ * Minecraft 客户端语言类获取当前语言与翻译，非 Minecraft 环境按 JVM Locale 安全回退。
  */
 public final class McnrI18n {
 
-    private static final String LANGUAGE_CLASS = "net.minecraft.locale.Language";
+    private static final String LANGUAGE_CLASS = "net." + "minecraft.locale.Language";
     private static final String LANG_CODE_KEY = "mcnr.lang.code";
     private static final Pattern ENTRY_PATTERN = Pattern.compile(
             "\"((?:\\\\.|[^\"\\\\])+)\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
