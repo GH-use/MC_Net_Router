@@ -1,7 +1,7 @@
 # MC-Net-Router
 
 无 TUN、全进程内按需路由的 Windows 版 Minecraft Java 版客户端 Mod。单个 Forge JAR 内嵌 Rust 伴生内核
-`mc-net-router-core.exe`，按优先级与 Mod 标签把 TCP/UDP 流量分流到直连或本机 SOCKS5 代理客户端（如 proxyN / proxy），
+`mc-net-router-core.exe`，按优先级与 Mod 标签把 TCP/UDP 流量分流到直连或本机 SOCKS5 代理客户端，
 配合双出口隔离、流中动态让路限速与低延迟参数，在不需要服务端部署的情况下保障联机稳定性。
 
 ## 支持范围
@@ -25,9 +25,9 @@
 > 注意：本 Mod 不含 TUN 驱动，也不会修改系统全局代理；仅接管游戏进程内已适配的网络入口
 > （Forge 客户端 HTTP/Netty 连接、Authlib 验证、可选 OkHttp/Apache HttpClient 与 Simple Voice Chat UDP）。
 
-## 配合 proxyN / proxy 的双出口配置示例
+## 双出口配置示例
 
-在 proxyN 中准备两个本地 SOCKS5 入站端口（例如 `127.0.0.1:1080` 走游戏代理，`127.0.0.1:1081` 走下载/备用线路），
+在本机 SOCKS5 代理客户端中准备两个本地 SOCKS5 入站端口（例如 `127.0.0.1:1080` 走游戏代理，`127.0.0.1:1081` 走下载/备用线路），
 然后编辑游戏目录下的 `mc-net-router.toml`：
 
 ```toml
