@@ -1,0 +1,187 @@
+# MC-Net-Router 独立发版流水线（仅由 v* Tag 触发，与日常 CI 严格解耦）
+# 单 Windows Job：源码与禁词门禁 → Web 内嵌 JS 语法校验 → Rust 测试与脱敏 release 构建 →
+# Forge Mod 打包 → 生成 .sha256 → 自动创建 GitHub Release（中英双语 Release Notes）。
+# 产物严禁附带 .pdb 或任何私有文件；全部构建仅在本云端流水线执行。
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  GIT_DEFAULT_HASH: sha256
+
+jobs:
+  windows-release:
+    name: Windows x64 发版构建与 GitHub Release
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: Web 面板内嵌 JS 语法硬门禁（node --check）
+        shell: pwsh
+        run: |
+          $path = "rust-core/src/web_ui.html"
+          if (-not (Test-Path $path)) {
+            Write-Error "未找到 $path"
+            exit 1
+          }
+          $html = Get-Content -Raw -Encoding UTF8 $path
+          if ($html -notmatch '(?s)<script>(.*?)</script>') {
+            Write-Error "web_ui.html 中未找到 <script> 代码块"
+            exit 1
+          }
+          $tmp = Join-Path $env:RUNNER_TEMP "mcnr-web-ui.js"
+          Set-Content -Path $tmp -Value $Matches[1] -Encoding UTF8
+          node --check $tmp
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "web_ui.html 内嵌 JS 语法校验失败"
+            exit 1
+          }
+          Write-Host "web_ui.html 内嵌 JS 语法校验通过（node --check）"
+
+      - name: 安装 Rust 工具链（含目标平台标准库）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-msvc
+
+      - name: 缓存 Cargo 依赖与构建产物
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-core -> target
+          shared-key: "mcnr-win-rust-release"
+
+      - name: 单元与集成测试（严格阻断门禁）
+        working-directory: rust-core
+        run: cargo test --all-targets -- --nocapture
+
+      - name: release 构建（Windows x86_64，路径脱敏，严格阻断门禁）
+        shell: pwsh
+        working-directory: rust-core
+        run: |
+          $env:RUSTFLAGS = "--remap-path-prefix=$($env:GITHUB_WORKSPACE)=mcnr-workspace --remap-path-prefix=$($env:USERPROFILE)=mcnr-home"
+          cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: 校验产物并装配至 mc-mod 资源目录
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="rust-core/target/x86_64-pc-windows-msvc/release/mc-net-router-core.exe"
+          if [ ! -f "${src}" ]; then
+            echo "::error::未找到 ${src}"
+            exit 1
+          fi
+          dst="mc-mod/common/src/main/resources/natives/windows-x86_64"
+          mkdir -p "${dst}"
+          cp "${src}" "${dst}/mc-net-router-core.exe"
+          cd "${dst}"
+          sha256sum mc-net-router-core.exe | awk '{print tolower($1)}' > mc-net-router-core.exe.sha256
+
+      - name: 安装 JDK 17（Temurin）
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 安装并缓存 Gradle 8.10
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.10"
+          cache-cleanup: never
+
+      - name: 阻断门禁（禁止 net.minecraft.* 与 net.minecraftforge.* 依赖）
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -rn "net\.minecraft\." mc-mod/common/src/main; then
+            echo "::error::mc-mod/common 出现 net.minecraft.* 引用，违反项目红线 5"
+            exit 1
+          fi
+          if grep -rn "net\.minecraftforge\." mc-mod/common/src/main; then
+            echo "::error::mc-mod/common 出现 net.minecraftforge.* 引用，违反项目红线 5"
+            exit 1
+          fi
+          echo "静态检查通过：mc-mod/common 未引用 net.minecraft.* 与 net.minecraftforge.*"
+
+      - name: Java 17 测试与 Forge Mod 打包
+        shell: bash
+        working-directory: mc-mod
+        run: |
+          set -euo pipefail
+          if command -v cygpath >/dev/null 2>&1; then
+            ws="$(cygpath -m "${GITHUB_WORKSPACE}")"
+          else
+            ws="${GITHUB_WORKSPACE//\\//}"
+          fi
+          sidecar="${ws}/mc-mod/common/src/main/resources/natives/windows-x86_64/mc-net-router-core.exe"
+          if [ ! -f "${sidecar}" ]; then
+            echo "::error::未找到侧车二进制 ${sidecar}"
+            exit 1
+          fi
+          gradle ":common:test" ":forge:build" \
+            "-Dmcnr.sidecar.path=${sidecar}" \
+            --no-daemon --stacktrace
+
+      - name: 汇总发版产物并生成 SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          jar="$(ls mc-mod/forge/build/libs/mc-net-router-forge-*.jar | head -n 1)"
+          if [ -z "${jar}" ] || [ ! -f "${jar}" ]; then
+            echo "::error::未找到 Forge Mod JAR 产物"
+            exit 1
+          fi
+          cp "${jar}" "dist/mc-net-router-forge-${GITHUB_REF_NAME}.jar"
+          cd dist
+          sha256sum "mc-net-router-forge-${GITHUB_REF_NAME}.jar" | awk '{print tolower($1)}' > "mc-net-router-forge-${GITHUB_REF_NAME}.jar.sha256"
+          if find . -iname '*.pdb' | grep -q .; then
+            echo "::error::发版产物包含 .pdb，违反隐私与产物脱敏红线"
+            exit 1
+          fi
+          ls -l
+
+      - name: 创建 GitHub Release（中英双语说明）
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          cat > release-notes.md <<'EOF'
+          ## MC-Net-Router Forge Client Mod
+
+          - Single Forge JAR for Minecraft Java 1.20.1+ (Windows x64) with an embedded Rust sidecar core.
+          - In-process priority routing, dynamic in-flow QoS throttling, and EN/ZH bilingual in-game UI and Web panel.
+          - All artifacts are built by GitHub Actions on Windows x64; the embedded sidecar is compiled with path remapping and stripped symbols.
+
+          ### Install / 安装
+
+          1. Download `mc-net-router-forge-<tag>.jar` (and its `.sha256`) from the assets below.
+             从下方附件下载 `mc-net-router-forge-<tag>.jar` 及其 `.sha256`。
+          2. Put the JAR into the Minecraft `mods/` folder and start Forge.
+             将 JAR 放入 Minecraft 的 `mods/` 文件夹并启动 Forge。
+
+          ### 说明
+
+          - 仅支持 Windows x64 与 Minecraft Forge，不支持 NeoForge / Fabric、Linux 或 macOS。
+          - 不安装驱动、不修改系统代理；代理故障时按 Fail-Open 自动直连。
+          - 本 Mod 仅面向本地 SOCKS5 代理客户端或直连，不含任何特定代理软件依赖。
+          EOF
+          gh release create "${tag}" dist/* \
+            --title "MC-Net-Router ${tag}" \
+            --notes-file release-notes.md \
+            --latest

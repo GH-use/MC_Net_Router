@@ -9,7 +9,7 @@ import java.util.Locale;
 import java.util.Objects;
 
 /**
- * MCNR v1 本地二进制协议编解码（与 project-docs 第 5.3 节逐字节对齐，所有整数为大端序）。
+ * MCNR v1 本地二进制协议编解码（按冻结协议契约逐字节对齐，所有整数为大端序）。
  * <pre>
  * 请求帧：[Magic:2B(0x4D 0x43)][Version:1B(0x01)][Mode:1B][AuthToken:16B]
  *        [AddrType:1B][Addr:变长][Port:2B BE][MetaLen:2B BE][MetaJson:UTF-8]

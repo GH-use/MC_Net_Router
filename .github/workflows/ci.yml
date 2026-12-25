@@ -31,7 +31,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: 检出代码
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: 检查源码目录是否存在
         id: check
@@ -97,10 +97,13 @@ jobs:
         working-directory: rust-core
         run: cargo test --all-targets -- --nocapture
 
-      - name: release 构建（Windows x86_64，严格阻断门禁）
+      - name: release 构建（Windows x86_64，路径脱敏，严格阻断门禁）
         if: steps.check.outputs.rust == 'true'
+        shell: pwsh
         working-directory: rust-core
-        run: cargo build --release --target x86_64-pc-windows-msvc
+        run: |
+          $env:RUSTFLAGS = "--remap-path-prefix=$($env:GITHUB_WORKSPACE)=mcnr-workspace --remap-path-prefix=$($env:USERPROFILE)=mcnr-home"
+          cargo build --release --target x86_64-pc-windows-msvc
 
       - name: 校验产物并直接装配至 mc-mod 资源目录
         if: steps.check.outputs.rust == 'true'
@@ -125,14 +128,14 @@ jobs:
 
       - name: 安装 JDK 17（Temurin）
         if: steps.check.outputs.java == 'true'
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
       - name: 安装并缓存 Gradle 8.10
         if: steps.check.outputs.java == 'true'
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.10"
           # 跳过 post-action 自动缓存清理触发的额外 Gradle 进程，确保本 Job 仅出现一次 Gradle 构建调用
@@ -144,11 +147,11 @@ jobs:
         run: |
           set -euo pipefail
           if grep -rn "net\.minecraft\." mc-mod/common/src/main; then
-            echo "::error::mc-mod/common 出现 net.minecraft.* 引用，违反 project-docs 红线 5"
+            echo "::error::mc-mod/common 出现 net.minecraft.* 引用，违反项目红线 5"
             exit 1
           fi
           if grep -rn "net\.minecraftforge\." mc-mod/common/src/main; then
-            echo "::error::mc-mod/common 出现 net.minecraftforge.* 引用，违反 project-docs 红线 5"
+            echo "::error::mc-mod/common 出现 net.minecraftforge.* 引用，违反项目红线 5"
             exit 1
           fi
           echo "静态检查通过：mc-mod/common 未引用 net.minecraft.* 与 net.minecraftforge.*"
@@ -184,7 +187,7 @@ jobs:
 
       - name: 上传 Forge Mod 打包产物
         if: steps.check.outputs.java == 'true'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: mc-net-router-forge-windows
           path: mc-mod/forge/build/libs/*.jar

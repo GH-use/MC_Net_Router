@@ -1,4 +1,4 @@
-//! 外部出站传输（project-docs 第 4.6 节）：`OutboundTransport` Trait 与统一 UDP 通道。
+//! 外部出站传输：`OutboundTransport` Trait 与统一 UDP 通道。
 
 pub mod direct;
 pub mod socks5_out;

@@ -1,6 +1,6 @@
 //! 配置加载、默认配置自动落盘与规则匹配。
 //!
-//! 对应 project-docs 第 4.8 节的配置 Schema：`[general]`、`[qos]`、`[outbounds.*]` 与 `[[rules]]`。
+//! 配置 Schema：`[general]`、`[qos]`、`[outbounds.*]`、`[server_overrides]` 与 `[[rules]]`。
 
 use std::collections::HashMap;
 use std::path::Path;

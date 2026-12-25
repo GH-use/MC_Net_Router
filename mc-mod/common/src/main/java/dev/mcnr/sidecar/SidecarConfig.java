@@ -11,7 +11,7 @@ import java.util.Locale;
  */
 public final class SidecarConfig {
 
-    /** JAR 内原生二进制资源路径（与 project-docs 第 5.1 节冻结路径保持一致）。 */
+    /** JAR 内原生二进制资源路径（按冻结协议契约保持固定）。 */
     public static final String DEFAULT_RESOURCE_PATH = "natives/windows-x86_64/mc-net-router-core.exe";
     /** 校验文件后缀，内容仅包含 SHA-256 十六进制摘要。 */
     public static final String CHECKSUM_SUFFIX = ".sha256";

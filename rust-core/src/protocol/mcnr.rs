@@ -1,4 +1,4 @@
-//! MCNR v1 本地二进制协议编解码（project-docs 第 4.3 节，字节布局冻结）。
+//! MCNR v1 本地二进制协议编解码（字节布局冻结）。
 //!
 //! 请求帧：`[Magic:2B][Version:1B][Mode:1B][AuthToken:16B][AddrType:1B][Addr][Port:2B BE][MetaLen:2B BE][MetaJson]`
 //! 响应帧：`[Magic:1B(0x4D)][Status:1B]`

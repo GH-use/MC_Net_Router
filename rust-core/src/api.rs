@@ -1,4 +1,4 @@
-//! 本地监控与控制接口（project-docs 第 4.9 节）：纯原生 `tokio::net::TcpListener` 实现的
+//! 本地监控与控制接口：纯原生 `tokio::net::TcpListener` 实现的
 //! 极简 HTTP/1.1 服务，不使用 axum / hyper。
 
 use std::sync::Arc;

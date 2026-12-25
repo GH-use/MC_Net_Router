@@ -1,39 +1,35 @@
 # MC-Net-Router
 
-无 TUN、全进程内按需路由的 Windows 版 Minecraft Java 版客户端 Mod。单个 Forge JAR 内嵌 Rust 伴生内核
-`mc-net-router-core.exe`，按优先级与 Mod 标签把 TCP/UDP 流量分流到直连或本机 SOCKS5 代理客户端，
-配合双出口隔离、流中动态让路限速与低延迟参数，在不需要服务端部署的情况下保障联机稳定性。
+[简体中文](README_zh.md)
 
-## 支持范围
+A Windows-only Minecraft Java client mod that routes traffic on demand inside the game process, with no TUN device and no system-wide proxy changes. A single Forge JAR embeds the Rust sidecar `mc-net-router-core.exe`, which routes TCP/UDP connections by priority and mod tags to a direct connection or to one local SOCKS5 proxy client, while adding in-flow QoS throttling and low-latency socket tuning. No server-side deployment is required.
 
-- **平台**：仅 Windows x64（`x86_64`）；不提供 32 位 x86、Linux 或 macOS 客户端。
-- **游戏版本**：Minecraft Java 版 **1.20.1 至最新版本**（含 1.21.x / 26.x）。
-- **加载器**：仅 **Minecraft Forge**。
-- **运行环境**：客户端 Java 17 及以上（Mod 字节码锁定 `--release 17`）。
-- **语音 Mod**：自动探测 Simple Voice Chat，命中后把非回环 UDP 语音数据报经 MCNR `Mode = 0x02` 帧流隧道转发；
-  未安装或 Sidecar 未就绪时完全不影响原语音 Mod 直连。
+## Supported environment
 
-## 安装方法
+- **Platform**: Windows x64 (`x86_64`) only. No 32-bit x86, Linux, or macOS client.
+- **Game versions**: Minecraft Java Edition **1.20.1 and newer** (including 1.21.x and 26.x).
+- **Loader**: **Minecraft Forge** only. NeoForge and Fabric are not supported.
+- **Runtime**: client Java 17 or newer; mod bytecode is locked to `--release 17`.
+- **Voice mods**: Simple Voice Chat is detected automatically. When present, non-loopback UDP voice datagrams are tunneled through MCNR `Mode = 0x02` frames; if the voice mod is absent or the sidecar is not ready, voice traffic keeps working directly.
 
-1. 从 GitHub Actions 的 `mc-net-router-forge-windows` Artifact 下载 `mc-net-router-forge-<版本>.jar`。
-2. 将 JAR 放入 Minecraft 游戏目录的 `mods/` 文件夹。
-3. 启动 Forge 客户端即可。首次启动会在游戏目录自动生成 `mc-net-router.toml`，并在
-   `<游戏目录>/.mcnr-cache/bin/<哈希前16位>/` 解压伴生内核（避免 Windows 多开文件锁）。
-4. 专用服务端环境会静默跳过初始化，不会产生任何代理行为；客户端侧 Sidecar 启动失败或握手超时（>500ms）时
-   自动按 **Fail-Open** 放行直连，并在日志中输出中文警告。
+## Installation
 
-> 注意：本 Mod 不含 TUN 驱动，也不会修改系统全局代理；仅接管游戏进程内已适配的网络入口
-> （Forge 客户端 HTTP/Netty 连接、Authlib 验证、可选 OkHttp/Apache HttpClient 与 Simple Voice Chat UDP）。
+1. Download `mc-net-router-forge-<version>.jar` from the `mc-net-router-forge-windows` artifact of a successful CI run, or from a tagged GitHub Release.
+2. Place the JAR into the `mods/` folder of your Minecraft directory.
+3. Start the Forge client. On first launch, `mc-net-router.toml` is created in the game directory and the embedded sidecar is extracted to `<game dir>/.mcnr-cache/bin/<first 16 hex of sha256>/` (falling back to `%LOCALAPPDATA%\mc-net-router\bin\<hash>/`), which avoids file-lock conflicts when multiple instances run.
+4. Dedicated servers skip initialization silently and produce no proxy behavior. On the client, if the sidecar fails to start or the handshake times out (>500 ms), traffic falls back to direct connections (**Fail-Open**) with a Chinese log warning.
 
-## 双出口配置示例
+> This mod does not install a TUN driver and does not modify system proxy settings. It only intercepts network entry points already used inside the game process: Forge client HTTP/Netty connections, Authlib authentication, optional OkHttp/Apache HttpClient, and Simple Voice Chat UDP.
 
-在本机 SOCKS5 代理客户端中准备两个本地 SOCKS5 入站端口（例如 `127.0.0.1:1080` 走游戏代理，`127.0.0.1:1081` 走下载/备用线路），
-然后编辑游戏目录下的 `mc-net-router.toml`：
+## Routing configuration
+
+The default configuration is generated on first launch. A typical single-proxy setup points both outbounds at one local SOCKS5 proxy client; leave an `address` empty to use direct connections:
 
 ```toml
 [general]
 fail_open = true
 log_level = "info"
+enabled = true
 
 [qos]
 p2_limit_kbps_when_p0_active = 2048
@@ -52,8 +48,13 @@ uot_magic_host = "sp.v2.udp-over-tcp.arpa"
 
 [outbounds.download_socks5]
 type = "socks5"
-address = "127.0.0.1:1081"
-udp_mode = "direct_fallback"
+address = "127.0.0.1:1080"
+udp_mode = "auto"
+uot_magic_host = "sp.v2.udp-over-tcp.arpa"
+
+[server_overrides]
+"play.example.com" = "proxy"
+"localhost:25565" = "direct"
 
 [[rules]]
 name = "拦截遥测流量"
@@ -75,13 +76,18 @@ priority = "P0"
 outbound = "game_socks5"
 
 [[rules]]
-name = "登录验证与列表Ping"
+name = "服务器列表Ping"
+traffic_types = ["mc_status_ping"]
+priority = "P1"
+outbound = "game_socks5"
+
+[[rules]]
+name = "登录验证服务"
 domains = [
   "sessionserver.mojang.com",
   "api.minecraftservices.com",
   "authserver.mojang.com",
 ]
-traffic_types = ["mc_status_ping"]
 priority = "P1"
 outbound = "game_socks5"
 
@@ -97,86 +103,93 @@ priority = "P3"
 outbound = "direct"
 ```
 
-说明：
+Notes:
 
-- 规则按书写顺序**首次命中生效**；`domains` 支持 `*.example.com` 通配，`mods` 匹配 ModId，
-  `traffic_types` 支持 `mc_game_play` / `mc_status_ping` / `asset_download`，`protocols` 支持 `tcp` / `udp`。
-- 出站 `type` 支持 `direct`、`socks5`、`reject`；SOCKS5 的 `udp_mode` 支持
-  `native`、`uot`（UDP-over-TCP）、`auto`（优先原生、失败回退 UoT）、`direct_fallback`。
-- 修改配置后无需重启游戏，可调用本地控制接口 `/reload` 热重载（不中断已建立连接）。
+- Rules are evaluated in file order and the **first match wins**. `domains` supports `*.example.com` wildcards. `mods` matches mod IDs. `traffic_types` supports `mc_game_play`, `mc_status_ping`, and `asset_download`. `protocols` supports `tcp` and `udp`.
+- Outbound `type` supports `direct`, `socks5`, and `reject`. A `socks5` outbound with an empty `address` is treated as `direct` and logs this truthfully.
+- SOCKS5 `udp_mode` supports `native`, `uot` (UDP-over-TCP), `auto` (prefer native UDP, fall back to UoT), and `direct_fallback`.
+- `[server_overrides]` keys are lowercase server addresses (`host` or `host:port`) with values `proxy`, `direct`, or `default`.
+- After editing the file, no game restart is needed: the sidecar polls the config every 2 seconds and hot-reloads it, or you can call `POST /reload` on the local API.
 
-## P0–P4 优先级与流中动态让路
+## P0–P4 priorities and in-flow throttling
 
-| 优先级 | 典型流量 | 行为 |
+| Priority | Typical traffic | Behavior |
 | :--- | :--- | :--- |
-| **P0** | 游戏主连接、语音 Mod UDP | 无锁直通并强制 `TCP_NODELAY`，不参与限速；活跃期间触发动态让路 |
-| **P1** | 登录验证、服务器列表 Ping | 高优先级，不被常规限速阻塞 |
-| **P2** | 皮肤与资源包下载 | P0 活跃时按 `p2_limit_kbps_when_p0_active` 流中限速，P0 冷却结束后恢复 |
-| **P3** | 默认兜底直连流量 | P0 活跃时按 `p3_limit_kbps_when_p0_active` 限速，并受 `p3_max_concurrent` 并发上限约束 |
-| **P4** | 遥测等应拒绝流量 | 命中 `reject` 直接阻断 |
+| **P0** | Main game connection, voice mod UDP | Lock-free forwarding with forced `TCP_NODELAY`; never throttled; triggers priority yielding while active |
+| **P1** | Authentication, server-list ping | High priority; not blocked by normal throttling |
+| **P2** | Skin and resource-pack downloads | Throttled in-flow to `p2_limit_kbps_when_p0_active` while P0 is active, restored after cooldown |
+| **P3** | Default fallback traffic | Throttled to `p3_limit_kbps_when_p0_active` while P0 is active, bounded by `p3_max_concurrent` |
+| **P4** | Telemetry and other rejected traffic | Blocked by `reject` |
 
-P2/P3 的限速在转发循环中**每块实时查询** `p0_busy()`：P0 连接存在或处于 `p0_cooldown_ms` 冷却窗口内时
-自动让路，冷却结束后平滑恢复，不需要重建连接。
+P2/P3 forwarding checks `p0_busy()` on every copied chunk: while a P0 connection is active or within the `p0_cooldown_ms` window, it yields; afterwards bandwidth recovers smoothly without reconnecting. Loopback traffic and P0/P1/UoT sockets all force `TCP_NODELAY`; P0/P1 reuse 16 KB buffers, P2/P3 reuse 32 KB buffers.
 
-## 排查方法与本地控制接口
+## In-game UI and local Web panel
 
-Rust 伴生内核在 `127.0.0.1` 上监听两个动态端口，端口号在启动握手时告知 Java 层（不对外开放）。
-本地控制接口所有请求都必须携带 `X-MCNR-Token` 请求头（由 Mod 启动时随机生成的 32 位十六进制令牌）：
+No manual file editing is required. Routing can be managed inside the game:
+
+- On the **title**, **pause**, and **multiplayer** screens, the top-right corner shows a `Route: ON/OFF` master toggle and a `Web Panel` button. Positions are recalculated from the live window width/height, so resizing or toggling fullscreen never misplaces them.
+- The **multiplayer** screen additionally shows a per-server `Server: Proxy/Direct/Auto` button that cycles the selected server address and writes `[server_overrides]` immediately.
+- Clicking `Web Panel` does not launch the browser. It expands/collapses an inline row containing:
+  - `Copy Panel URL`: copies `http://127.0.0.1:<api_port>/ui?token=<token>` to the clipboard and shows `URL Copied`;
+  - `Open in Browser`: opens the default browser only when explicitly clicked.
+- All in-game labels are translated in real time from the Minecraft language (EN/ZH); the panel URL carries `&lang=zh|en`.
+- The embedded **Web panel** (`GET /ui?token=<token>`, rendered by the sidecar, no extra disk files) supports:
+  - toggling `[general].enabled`;
+  - choosing **one shared outbound** or configuring `game_socks5` / `download_socks5` separately (empty address = direct; invalid non-empty address is rejected);
+  - managing `[server_overrides]` per-server proxy/direct/default entries;
+  - quick toggles for 28 common Minecraft ecosystem domains with EN/ZH descriptions;
+  - P0–P4 meaning and dynamic yielding explanation;
+  - P2/P3 rate limits in continuous `64 KB/s` steps; click a value to switch between `KB/s` and `MB/s` (saved as integer `KB/s`);
+  - live stats cards, connection log table (in-memory ring buffer, at most 100 entries), clear logs, and a compact diagnostic copy.
+
+## Local API and troubleshooting
+
+The sidecar listens on two dynamic ports on `127.0.0.1`; the Java layer receives them from the single stdout handshake line. Every API request must include the `X-MCNR-Token` header (a random 32-character lowercase hex token generated by the mod). `/ui?token=<hex>` authenticates via its query parameter.
 
 ```bash
-# 健康检查：返回 {"status":"ok","active_p0":N}
-curl -H "X-MCNR-Token: <你的令牌>" http://127.0.0.1:<api_port>/health
+# Health: returns {"status":"ok","active_p0":N}
+curl -H "X-MCNR-Token: <token>" http://127.0.0.1:<api_port>/health
 
-# 统计信息：活跃 P0、总上下行字节、按 mod/优先级/出站的连接明细与流量类型
-curl -H "X-MCNR-Token: <你的令牌>" http://127.0.0.1:<api_port>/stats
+# Stats: active P0, total up/down bytes, connection logs, breakdowns by mod/priority/outbound
+curl -H "X-MCNR-Token: <token>" http://127.0.0.1:<api_port>/stats
 
-# 热重载 mc-net-router.toml 与出站配置
-curl -X POST -H "X-MCNR-Token: <你的令牌>" http://127.0.0.1:<api_port>/reload
+# Reload mc-net-router.toml and outbounds
+curl -X POST -H "X-MCNR-Token: <token>" http://127.0.0.1:<api_port>/reload
 ```
 
-如需手动联调，可直接以独立进程方式启动伴生内核并显式指定令牌与配置路径：
+Other endpoints: `POST /tag-hint`, `GET /watchdog`, `GET /ui`, `GET|POST /api/config`, `POST /api/toggle`, `POST /api/logs/clear`.
+
+Manual standalone launch for debugging:
 
 ```powershell
 $env:MCNR_TOKEN = "0123456789abcdef0123456789abcdef"
-$env:MCNR_CONFIG = "D:\MC_Net_Router\mc-net-router.toml"
+$env:MCNR_CONFIG = "<absolute path to mc-net-router.toml>"
 $env:MCNR_LOG_LEVEL = "debug"
 .\mc-net-router-core.exe
 ```
 
-- 日志全部输出到 `stderr`，`stdout` 仅输出唯一一行 JSON 握手：
-  `{"version":1,"proxy_port":54321,"api_port":54322}`。
-- 若日志出现「Sidecar 未就绪，已按 Fail-Open 放行直连」或「握手超时」，说明伴生内核未能启动，游戏流量会继续直连；
-  检查 `mc-net-router.toml` 语法、本地 SOCKS5 端口是否可连通以及 Windows 安全软件是否拦截了 `.exe`。
-- 若语音无声音，确认 `[[rules]]` 中 `protocols = ["udp"]` 的规则与 `outbounds.game_socks5` 的 `udp_mode`
-  配置正确；可在 `/stats` 的 `traffic_types` 与连接明细中确认 UDP 隧道是否命中。
+- All logs go to `stderr`; `stdout` emits exactly one JSON handshake line:
+  `{"version":1,"proxy_port":54321,"api_port":54322}`.
+- If logs show the sidecar was not ready and traffic fell back under Fail-Open, or the handshake timed out, check the TOML syntax, verify the local SOCKS5 port is reachable, and confirm security software did not block the `.exe`.
+- If voice chat has no audio, confirm the `protocols = ["udp"]` rule and the `udp_mode` of the voice outbound; check `/stats` traffic types and connection logs to see whether UDP tunneling matched.
 
-## 游戏内按钮与本地配置面板
+## Auto hot-reload and orphan-process protection
 
-安装后无需手动编辑文件，可在游戏内直接管理分流：
+- The sidecar checks the modification time and size of `MCNR_CONFIG` every 2 seconds and hot-reloads automatically, with Chinese logs. If parsing fails, the previous config stays active and existing connections are not interrupted.
+- Three safeguards prevent `mc-net-router-core.exe` from surviving after Minecraft exits:
+  1. Java `ShutdownHook` closes stdin and forcibly terminates the sidecar (with a 100 ms Windows handle-release grace window).
+  2. The Rust stdin watchdog exits immediately on EOF (`Ok(0)`) or any read error.
+  3. A long-lived TCP `/watchdog` connection is held after startup; when the JVM crashes or is killed, EOF/RST makes the sidecar exit.
 
-- **标题界面 / 暂停界面 / 多人游戏界面**右上角会出现 `路由: 开/关` 总开关按钮与 `高级设置面板` 按钮；每次窗口缩放或切换全屏都会按实时窗口宽高重新定位，不会错位。
-- **多人游戏界面**额外显示 `本服: 代理/直连/默认` 按钮，按当前选中的服务器地址循环切换并即时写回 `mc-net-router.toml` 的 `[server_overrides]`。
-- 点击 `高级设置面板` **不会直接弹出系统浏览器**，而是切换展开/收起；展开后仅在顶栏下方显示横向并排的两个按钮：
-  - `复制面板地址`：把 `http://127.0.0.1:<api_port>/ui?token=<token>` 写入剪贴板，并反馈 `已复制地址`；
-  - `在浏览器中打开`：仅在明确点击此按钮时调用 Windows `rundll32 url.dll,FileProtocolHandler` 打开默认浏览器。
-- 切换界面时展开区会自动收起；同一界面缩放或切换全屏时保持当前展开状态。
-- 本地 Web 配置面板（`GET /ui?token=<token>`，由伴生内核内嵌提供，不产生任何额外磁盘文件）支持：
-  - 切换全局总开关 `[general].enabled`；
-  - 修改上游 `game_socks5` / `download_socks5` 地址；
-  - 管理 `[server_overrides]` 逐服覆盖表（代理 / 直连 / 默认）；
-  - 快捷设置 `piston-meta.mojang.com` 等常用域名的代理或直连走向；
-  - 调整 P2 / P3 限速滑块并实时查看 `/stats`。
+## Build and release
 
-## 自动热重载与进程零残留
+All compilation and tests run in GitHub Actions on `windows-latest`; no local build is required.
 
-- 伴生内核每 2 秒检查 `MCNR_CONFIG` 的修改时间与大小，检测到变化即自动热重载并打印中文日志；解析失败时保留旧配置继续运行，不中断已有连接。
-- 通过三层保险彻底避免关闭游戏后 `mc-net-router-core.exe` 残留：
-  1. Java `ShutdownHook` 在 JVM 退出时主动关闭看门狗并强制清理伴生进程；
-  2. Rust `stdin` 看门狗读到 EOF（`Ok(0)`）或任意读取错误时立即退出；
-  3. Java 启动成功后维持一条持久 TCP `/watchdog` 连接，JVM 崩溃或被强杀时内核收到 FIN/RST，Rust 立即退出。
+- `.github/workflows/ci.yml`: runs the forbidden-term gate, embedded JS `node --check`, Rust tests and release build, Java 17 tests, Forge JAR packaging, and uploads `mc-net-router-forge-windows`.
+- `.github/workflows/release.yml`: triggered only by `v*` tags; builds with remapped paths and stripped symbols, generates `.sha256`, checks that no `.pdb` is shipped, and publishes a GitHub Release with bilingual notes.
 
-## 常见问题
+## FAQ
 
-- **支持 NeoForge / Fabric 吗？** 不支持，当前仅提供 Forge 版本。
-- **会修改系统代理或安装驱动吗？** 不会，全程无 TUN、无系统代理修改，进程退出即清理。
-- **中文提示乱码？** 请在启动器中将 JVM 文件编码设置为 UTF-8；Mod 自身字节码固定 `--release 17`，兼容 1.20.1 至最新版。
+- **Are NeoForge or Fabric supported?** No, only Forge.
+- **Does it change system proxy settings or install drivers?** No TUN, no system proxy modification; everything stays inside the game process and is cleaned up on exit.
+- **Garbled Chinese text?** Set the launcher JVM file encoding to UTF-8. Mod bytecode stays at `--release 17`, compatible with 1.20.1 through the latest version.

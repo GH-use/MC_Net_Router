@@ -1,4 +1,4 @@
-//! QoS 组件（project-docs 第 5.7 节）：
+//! QoS 组件：
 //! P0 原子计数与冷却窗口、`QosManager` 统一状态、P2/P3 流中动态令牌桶限速。
 
 use std::io;
