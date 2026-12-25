@@ -120,7 +120,7 @@ impl ConnSession {
 
 impl Drop for ConnSession {
     fn drop(&mut self) {
-        self.counters.active.fetch_sub(1, Ordering::SeqCst);
+        self.counters.active.fetch_sub(1, Ordering::Relaxed);
         if let Some(log) = self.log.as_ref() {
             if log.status.load(Ordering::SeqCst) == LOG_STATUS_ACTIVE {
                 log.set_status(LOG_STATUS_CLOSED);
@@ -226,7 +226,7 @@ impl Stats {
                 .or_insert_with(|| Arc::new(ConnCounters::default()));
             Arc::clone(entry.value())
         };
-        counters.active.fetch_add(1, Ordering::SeqCst);
+        counters.active.fetch_add(1, Ordering::Relaxed);
         Arc::new(ConnSession { counters, key, log })
     }
 

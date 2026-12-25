@@ -89,95 +89,98 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 10px; }
 <header>
   <div>
     <h1>MC-NET-ROUTER</h1>
-    <div class="badge">本地配置面板 · 仅监听 127.0.0.1</div>
+    <div class="badge" data-i18n="header.badge">本地配置面板 · 仅监听 127.0.0.1</div>
   </div>
   <div class="statusbar">
     <span id="saveState" class="badge">未修改</span>
-    <button class="primary" id="saveBtn">保存并热重载</button>
+    <button class="small" id="langToggle">中文 / EN</button>
+    <button class="primary" id="saveBtn" data-i18n="action.save">保存并热重载</button>
   </div>
 </header>
 <main>
   <div class="grid">
     <section class="panel">
-      <h2>全局总开关</h2>
+      <h2 data-i18n="panel.global">全局总开关</h2>
       <div class="row">
-        <label>路由转发：<span id="enabledText">开</span></label>
+        <label><span data-i18n="global.route">路由转发：</span><span id="enabledText">开</span></label>
         <div class="switch" id="enabledSwitch"><div class="knob"></div></div>
       </div>
-      <div class="muted">关闭后所有流量直接走 direct 旁路，不经过代理。</div>
+      <div class="muted" data-i18n="global.desc">关闭后所有流量直接走 direct 旁路，不经过代理。</div>
     </section>
 
     <section class="panel">
-      <h2>上游出口（SOCKS5 / 直连）</h2>
+      <h2 data-i18n="panel.outbound">上游出口（SOCKS5 / 直连）</h2>
       <div class="row">
-        <label><input type="checkbox" id="unifiedOutbound"> 统一使用单个出口</label>
-        <span class="muted">两出口一致时默认勾选；取消可分别配置游戏与下载出口</span>
+        <label><input type="checkbox" id="unifiedOutbound"> <span data-i18n="outbound.unified">统一使用单个出口</span></label>
+        <span class="muted" data-i18n="outbound.unifiedHint">两出口一致时默认勾选；取消可分别配置游戏与下载出口</span>
       </div>
       <div class="row" id="gameOutboundRow">
-        <label>游戏出口 game_socks5</label>
+        <label data-i18n="outbound.game">游戏出口 game_socks5</label>
         <select id="gameType">
-          <option value="socks5">SOCKS5 代理</option>
-          <option value="direct">直连</option>
+          <option value="socks5" data-i18n="outbound.socks5">SOCKS5 代理</option>
+          <option value="direct" data-i18n="outbound.direct">直连</option>
         </select>
-        <input type="text" id="gameSocks" placeholder="留空即直连，例如 127.0.0.1:1080">
+        <input type="text" id="gameSocks" data-i18n-placeholder="outbound.placeholderGame" placeholder="留空即直连，例如 127.0.0.1:1080">
       </div>
       <div class="row" id="downloadOutboundRow">
-        <label>下载出口 download_socks5</label>
+        <label data-i18n="outbound.download">下载出口 download_socks5</label>
         <select id="downloadType">
-          <option value="socks5">SOCKS5 代理</option>
-          <option value="direct">直连</option>
+          <option value="socks5" data-i18n="outbound.socks5">SOCKS5 代理</option>
+          <option value="direct" data-i18n="outbound.direct">直连</option>
         </select>
-        <input type="text" id="downloadSocks" placeholder="留空即直连，例如 127.0.0.1:1081">
+        <input type="text" id="downloadSocks" data-i18n-placeholder="outbound.placeholderDownload" placeholder="留空即直连，例如 127.0.0.1:1081">
       </div>
-      <div class="muted">代理地址留空直接保存即可走直连；仅当地址非空且格式非法时拒绝保存。</div>
+      <div class="muted" data-i18n="outbound.desc">代理地址留空直接保存即可走直连；仅当地址非空且格式非法时拒绝保存。</div>
     </section>
   </div>
 
   <section class="panel">
-    <h2>逐服独立分流</h2>
+    <h2 data-i18n="panel.servers">逐服独立分流</h2>
     <table>
-      <thead><tr><th>服务器地址</th><th>模式</th><th>操作</th></tr></thead>
+      <thead><tr><th data-i18n="servers.address">服务器地址</th><th data-i18n="servers.mode">模式</th><th data-i18n="servers.action">操作</th></tr></thead>
       <tbody id="serverRows"></tbody>
     </table>
     <div class="row" style="margin-top:12px">
-      <input type="text" id="newServer" placeholder="play.example.com:25565">
+      <input type="text" id="newServer" data-i18n-placeholder="servers.placeholder" placeholder="play.example.com:25565">
       <select id="newMode">
-        <option value="proxy">代理</option>
-        <option value="direct">直连</option>
+        <option value="proxy" data-i18n="mode.proxy">代理</option>
+        <option value="direct" data-i18n="mode.direct">直连</option>
       </select>
-      <button id="addServer">添加覆盖</button>
+      <button id="addServer" data-i18n="servers.add">添加覆盖</button>
     </div>
   </section>
 
   <section class="panel">
-    <h2>快捷域名分流（完整 MC 生态）</h2>
+    <h2 data-i18n="panel.domains">快捷域名分流（完整 MC 生态）</h2>
     <div id="domainGroups"></div>
   </section>
 
   <div class="grid">
     <section class="panel">
-      <h2>P0 / P1 / P2 / P3 优先级说明</h2>
+      <h2 data-i18n="panel.priority">P0 / P1 / P2 / P3 优先级说明</h2>
       <div class="row">
-        <label>示例规则优先级说明</label>
+        <label data-i18n="priority.example">示例规则优先级说明</label>
         <select id="priorityLegend">
-          <option value="P0">P0：实时游戏游玩 / 语音（最高优，永不限速）</option>
-          <option value="P1">P1：服务器列表 Ping / 登录认证 / 皮肤（高优，不限速）</option>
-          <option value="P2">P2：材质包 / 资源下载（中优，游玩时动态让路限速）</option>
-          <option value="P3">P3：后台更新检查 / 默认兜底（低优，限并发并动态限速）</option>
+          <option value="P0" data-i18n="priority.p0Option">P0：实时游戏游玩 / 语音（最高优，永不限速）</option>
+          <option value="P1" data-i18n="priority.p1Option">P1：服务器列表 Ping / 登录认证 / 皮肤（高优，不限速）</option>
+          <option value="P2" data-i18n="priority.p2Option">P2：材质包 / 资源下载（中优，游玩时动态让路限速）</option>
+          <option value="P3" data-i18n="priority.p3Option">P3：后台更新检查 / 默认兜底（低优，限并发并动态限速）</option>
+          <option value="P4" data-i18n="priority.p4Option">P4：遥测等应拒绝流量（命中 reject 直接阻断）</option>
         </select>
       </div>
       <div class="priority-legend">
-        <div><b>P0</b> 实时游戏游玩 / 语音（最高优，永不限速）</div>
-        <div><b>P1</b> 服务器列表 Ping / 登录认证 / 皮肤（高优，不限速）</div>
-        <div><b>P2</b> 材质包 / 资源下载（中优，游玩时动态让路限速）</div>
-        <div><b>P3</b> 后台更新检查 / 默认兜底（低优，限并发并动态限速）</div>
+        <div><b>P0</b> <span data-i18n="priority.p0">实时游戏游玩 / 语音（最高优，永不限速）</span></div>
+        <div><b>P1</b> <span data-i18n="priority.p1">服务器列表 Ping / 登录认证 / 皮肤（高优，不限速）</span></div>
+        <div><b>P2</b> <span data-i18n="priority.p2">材质包 / 资源下载（中优，游玩时动态让路限速）</span></div>
+        <div><b>P3</b> <span data-i18n="priority.p3">后台更新检查 / 默认兜底（低优，限并发并动态限速）</span></div>
+        <div><b>P4</b> <span data-i18n="priority.p4">遥测等应拒绝流量（命中 reject 直接阻断）</span></div>
       </div>
     </section>
 
     <section class="panel">
-      <h2>P2 / P3 流中动态让路限速</h2>
+      <h2 data-i18n="panel.qos">P2 / P3 流中动态让路限速</h2>
       <div class="row">
-        <label>P2 限速：<button class="speed-value" id="p2Val" title="点击切换 KB/s 与 MB/s">2048 KB/s</button></label>
+        <label><span data-i18n="qos.p2">P2 限速：</span><button class="speed-value" id="p2Val" data-i18n-title="qos.switchTitle" title="点击切换 KB/s 与 MB/s">2048 KB/s</button></label>
         <div>
           <button class="small" data-step="p2Limit:-64">-</button>
           <button class="small" data-step="p2Limit:64">+</button>
@@ -185,42 +188,42 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 10px; }
         </div>
       </div>
       <div class="row">
-        <label>P3 限速：<button class="speed-value" id="p3Val" title="点击切换 KB/s 与 MB/s">512 KB/s</button></label>
+        <label><span data-i18n="qos.p3">P3 限速：</span><button class="speed-value" id="p3Val" data-i18n-title="qos.switchTitle" title="点击切换 KB/s 与 MB/s">512 KB/s</button></label>
         <div>
           <button class="small" data-step="p3Limit:-64">-</button>
           <button class="small" data-step="p3Limit:64">+</button>
           <input type="range" id="p3Limit" min="0" max="16384" step="64">
         </div>
       </div>
-      <div class="muted">每格 64 KB/s（0 为不限速）；P0 活跃或冷却窗口内自动限速，结束后自动恢复。</div>
+      <div class="muted" data-i18n="qos.stepHint">每格 64 KB/s（0 为不限速）；P0 活跃或冷却窗口内自动限速，结束后自动恢复。</div>
     </section>
   </div>
 
   <section class="panel">
-    <h2>实时统计与连接日志</h2>
+    <h2 data-i18n="panel.stats">实时统计与连接日志</h2>
     <div class="cards">
-      <div class="card"><div class="title">活跃 P0</div><div class="value" id="cardP0">0</div></div>
-      <div class="card"><div class="title">总上行</div><div class="value" id="cardUp">0 B</div></div>
-      <div class="card"><div class="title">总下行</div><div class="value" id="cardDown">0 B</div></div>
-      <div class="card"><div class="title">按类型分布</div><div class="value" id="cardTypes" style="font-size:12px">-</div></div>
+      <div class="card"><div class="title" data-i18n="stats.activeP0">活跃 P0</div><div class="value" id="cardP0">0</div></div>
+      <div class="card"><div class="title" data-i18n="stats.totalUp">总上行</div><div class="value" id="cardUp">0 B</div></div>
+      <div class="card"><div class="title" data-i18n="stats.totalDown">总下行</div><div class="value" id="cardDown">0 B</div></div>
+      <div class="card"><div class="title" data-i18n="stats.byType">按类型分布</div><div class="value" id="cardTypes" style="font-size:12px">-</div></div>
     </div>
     <div class="row">
-      <button id="refreshStats">刷新统计</button>
-      <button id="clearLogs">清空日志</button>
-      <button id="copyDiag">复制诊断(AI极简)</button>
+      <button id="refreshStats" data-i18n="stats.refresh">刷新统计</button>
+      <button id="clearLogs" data-i18n="stats.clear">清空日志</button>
+      <button id="copyDiag" data-i18n="stats.copyDiag">复制诊断(AI极简)</button>
       <span id="statsSummary" class="badge"></span>
     </div>
     <div class="logwrap">
       <table>
         <thead>
-          <tr><th>时间</th><th>目标</th><th>方式</th><th>协议</th><th>优先级</th><th>状态</th><th>实时上行</th><th>实时下行</th></tr>
+          <tr><th data-i18n="stats.col.time">时间</th><th data-i18n="stats.col.target">目标</th><th data-i18n="stats.col.mode">方式</th><th data-i18n="stats.col.protocol">协议</th><th data-i18n="stats.col.priority">优先级</th><th data-i18n="stats.col.status">状态</th><th data-i18n="stats.col.up">实时上行</th><th data-i18n="stats.col.down">实时下行</th></tr>
         </thead>
-        <tbody id="logRows"><tr><td colspan="8" class="muted">点击刷新查看连接日志</td></tr></tbody>
+        <tbody id="logRows"><tr><td colspan="8" class="muted" data-i18n="stats.initialLogs">点击刷新查看连接日志</td></tr></tbody>
       </table>
     </div>
     <details>
-      <summary>查看原始 /stats JSON</summary>
-      <pre id="statsBox">点击刷新查看实时连接与流量统计</pre>
+      <summary data-i18n="stats.rawSummary">查看原始 /stats JSON</summary>
+      <pre id="statsBox" data-i18n="stats.rawPlaceholder">点击刷新查看实时连接与流量统计</pre>
     </details>
   </section>
 </main>
@@ -230,61 +233,346 @@ let config = null;
 let latestStats = null;
 let speedUnit = 'KB/s';
 
+const I18N = {
+  zh: {
+    'title': 'MC-Net-Router 配置面板',
+    'header.badge': '本地配置面板 · 仅监听 127.0.0.1',
+    'action.save': '保存并热重载',
+    'panel.global': '全局总开关',
+    'global.route': '路由转发：',
+    'global.desc': '关闭后所有流量直接走 direct 旁路，不经过代理。',
+    'panel.outbound': '上游出口（SOCKS5 / 直连）',
+    'outbound.unified': '统一使用单个出口',
+    'outbound.unifiedHint': '两出口一致时默认勾选；取消可分别配置游戏与下载出口',
+    'outbound.game': '游戏出口 game_socks5',
+    'outbound.download': '下载出口 download_socks5',
+    'outbound.socks5': 'SOCKS5 代理',
+    'outbound.direct': '直连',
+    'outbound.placeholderGame': '留空即直连，例如 127.0.0.1:1080',
+    'outbound.placeholderDownload': '留空即直连，例如 127.0.0.1:1081',
+    'outbound.desc': '代理地址留空直接保存即可走直连；仅当地址非空且格式非法时拒绝保存。',
+    'panel.servers': '逐服独立分流',
+    'servers.address': '服务器地址',
+    'servers.mode': '模式',
+    'servers.action': '操作',
+    'servers.empty': '暂无逐服覆盖，默认按规则表分流',
+    'servers.placeholder': 'play.example.com:25565',
+    'servers.add': '添加覆盖',
+    'mode.proxy': '代理',
+    'mode.direct': '直连',
+    'mode.default': '默认',
+    'action.remove': '移除',
+    'panel.domains': '快捷域名分流（完整 MC 生态）',
+    'panel.priority': 'P0 / P1 / P2 / P3 / P4 优先级说明',
+    'priority.example': '示例规则优先级说明',
+    'priority.p0Option': 'P0：实时游戏游玩 / 语音（最高优，永不限速）',
+    'priority.p1Option': 'P1：服务器列表 Ping / 登录认证 / 皮肤（高优，不限速）',
+    'priority.p2Option': 'P2：材质包 / 资源下载（中优，游玩时动态让路限速）',
+    'priority.p3Option': 'P3：后台更新检查 / 默认兜底（低优，限并发并动态限速）',
+    'priority.p4Option': 'P4：遥测等应拒绝流量（命中 reject 直接阻断）',
+    'priority.p0': '实时游戏游玩 / 语音（最高优，永不限速）',
+    'priority.p1': '服务器列表 Ping / 登录认证 / 皮肤（高优，不限速）',
+    'priority.p2': '材质包 / 资源下载（中优，游玩时动态让路限速）',
+    'priority.p3': '后台更新检查 / 默认兜底（低优，限并发并动态限速）',
+    'priority.p4': '遥测等应拒绝流量（命中 reject 直接阻断）',
+    'panel.qos': 'P2 / P3 流中动态让路限速',
+    'qos.p2': 'P2 限速：',
+    'qos.p3': 'P3 限速：',
+    'qos.switchTitle': '点击切换 KB/s 与 MB/s',
+    'qos.stepHint': '每格 64 KB/s（0 为不限速）；P0 活跃或冷却窗口内自动限速，结束后自动恢复。',
+    'panel.stats': '实时统计与连接日志',
+    'stats.activeP0': '活跃 P0',
+    'stats.totalUp': '总上行',
+    'stats.totalDown': '总下行',
+    'stats.byType': '按类型分布',
+    'stats.refresh': '刷新统计',
+    'stats.clear': '清空日志',
+    'stats.copyDiag': '复制诊断(AI极简)',
+    'stats.col.time': '时间',
+    'stats.col.target': '目标',
+    'stats.col.mode': '方式',
+    'stats.col.protocol': '协议',
+    'stats.col.priority': '优先级',
+    'stats.col.status': '状态',
+    'stats.col.up': '实时上行',
+    'stats.col.down': '实时下行',
+    'stats.initialLogs': '点击刷新查看连接日志',
+    'stats.rawSummary': '查看原始 /stats JSON',
+    'stats.rawPlaceholder': '点击刷新查看实时连接与流量统计',
+    'stats.emptyLogs': '暂无连接日志',
+    'stats.summary': '活跃 P0：{p0} · 上行 {up} · 下行 {down}',
+    'stats.queryFailed': '查询失败：',
+    'stats.clearFailed': '清空日志失败：',
+    'state.on': '开',
+    'state.off': '关',
+    'state.unmodified': '未修改',
+    'state.unsaved': '未保存',
+    'state.loaded': '已加载',
+    'state.saved': '已保存并热重载',
+    'state.hint': '提示',
+    'state.saveFailed': '保存失败：',
+    'state.loadFailed': '加载失败：',
+    'domains.allProxy': '整组走代理',
+    'domains.allDirect': '整组直连',
+    'speed.unlimited': '不限速',
+    'speed.actualSave': '，实际保存 ',
+    'log.mode.proxy': '代理',
+    'log.mode.reject': '拒绝',
+    'log.mode.direct': '直连',
+    'status.active': '活动',
+    'status.closed': '已关闭',
+    'status.failed': '失败',
+    'status.rejected': '已拒绝',
+    'status.unknown': '未知',
+    'traffic.mc_game_play': 'MC 联机主连接',
+    'traffic.mc_status_ping': 'MC 列表测速',
+    'traffic.asset_download': '资源包/资产下载',
+    'diag.copiedFormat': '已复制({n}字)',
+    'diag.failed': '复制失败'
+  },
+  en: {
+    'title': 'MC-Net-Router Panel',
+    'header.badge': 'Local panel · 127.0.0.1 only',
+    'action.save': 'Save & Reload',
+    'panel.global': 'Global Switch',
+    'global.route': 'Route: ',
+    'global.desc': 'When off, all traffic bypasses to direct without any proxy.',
+    'panel.outbound': 'Upstream Outbounds (SOCKS5 / Direct)',
+    'outbound.unified': 'Use one outbound for both',
+    'outbound.unifiedHint': 'Checked when both outbounds match; uncheck to configure game and download separately',
+    'outbound.game': 'Game outbound game_socks5',
+    'outbound.download': 'Download outbound download_socks5',
+    'outbound.socks5': 'SOCKS5 Proxy',
+    'outbound.direct': 'Direct',
+    'outbound.placeholderGame': 'Leave empty for direct, e.g. 127.0.0.1:1080',
+    'outbound.placeholderDownload': 'Leave empty for direct, e.g. 127.0.0.1:1081',
+    'outbound.desc': 'An empty address saves as direct; only a non-empty malformed address is rejected.',
+    'panel.servers': 'Per-Server Routing',
+    'servers.address': 'Server Address',
+    'servers.mode': 'Mode',
+    'servers.action': 'Action',
+    'servers.empty': 'No server overrides; using rules by default',
+    'servers.placeholder': 'play.example.com:25565',
+    'servers.add': 'Add Override',
+    'mode.proxy': 'Proxy',
+    'mode.direct': 'Direct',
+    'mode.default': 'Auto',
+    'action.remove': 'Remove',
+    'panel.domains': 'Quick Domain Routing (Minecraft Ecosystem)',
+    'panel.priority': 'P0 / P1 / P2 / P3 / P4 Priority',
+    'priority.example': 'Rule priority reference',
+    'priority.p0Option': 'P0: Live gameplay / voice (highest, never throttled)',
+    'priority.p1Option': 'P1: Server list ping / auth / skins (high, unthrottled)',
+    'priority.p2Option': 'P2: Resource packs / downloads (medium, yields to P0)',
+    'priority.p3Option': 'P3: Background checks / fallback (low, limited concurrency)',
+    'priority.p4Option': 'P4: Telemetry and blocked traffic (reject immediately)',
+    'priority.p0': 'Live gameplay / voice (highest, never throttled)',
+    'priority.p1': 'Server list ping / auth / skins (high, unthrottled)',
+    'priority.p2': 'Resource packs / downloads (medium, yields to P0)',
+    'priority.p3': 'Background checks / fallback (low, limited concurrency)',
+    'priority.p4': 'Telemetry and blocked traffic (reject immediately)',
+    'panel.qos': 'P2 / P3 In-Flight Dynamic Throttling',
+    'qos.p2': 'P2 limit: ',
+    'qos.p3': 'P3 limit: ',
+    'qos.switchTitle': 'Click to switch KB/s and MB/s',
+    'qos.stepHint': 'Step 64 KB/s (0 = unlimited); throttles while P0 is active or cooling down, then recovers automatically.',
+    'panel.stats': 'Live Statistics and Connection Logs',
+    'stats.activeP0': 'Active P0',
+    'stats.totalUp': 'Total Up',
+    'stats.totalDown': 'Total Down',
+    'stats.byType': 'By Type',
+    'stats.refresh': 'Refresh Stats',
+    'stats.clear': 'Clear Logs',
+    'stats.copyDiag': 'Copy Diag (AI Compact)',
+    'stats.col.time': 'Time',
+    'stats.col.target': 'Target',
+    'stats.col.mode': 'Mode',
+    'stats.col.protocol': 'Protocol',
+    'stats.col.priority': 'Priority',
+    'stats.col.status': 'Status',
+    'stats.col.up': 'Live Up',
+    'stats.col.down': 'Live Down',
+    'stats.initialLogs': 'Click Refresh to load connection logs',
+    'stats.rawSummary': 'View raw /stats JSON',
+    'stats.rawPlaceholder': 'Click Refresh to load live connections and traffic stats',
+    'stats.emptyLogs': 'No connection logs yet',
+    'stats.summary': 'Active P0: {p0} · Up {up} · Down {down}',
+    'stats.queryFailed': 'Query failed: ',
+    'stats.clearFailed': 'Clear logs failed: ',
+    'state.on': 'ON',
+    'state.off': 'OFF',
+    'state.unmodified': 'Unmodified',
+    'state.unsaved': 'Unsaved',
+    'state.loaded': 'Loaded',
+    'state.saved': 'Saved & reloaded',
+    'state.hint': 'Hint',
+    'state.saveFailed': 'Save failed: ',
+    'state.loadFailed': 'Load failed: ',
+    'domains.allProxy': 'All Proxy',
+    'domains.allDirect': 'All Direct',
+    'speed.unlimited': 'Unlimited',
+    'speed.actualSave': ', saved as ',
+    'log.mode.proxy': 'Proxy',
+    'log.mode.reject': 'Reject',
+    'log.mode.direct': 'Direct',
+    'status.active': 'Active',
+    'status.closed': 'Closed',
+    'status.failed': 'Failed',
+    'status.rejected': 'Rejected',
+    'status.unknown': 'Unknown',
+    'traffic.mc_game_play': 'MC game session',
+    'traffic.mc_status_ping': 'MC server ping',
+    'traffic.asset_download': 'Asset / pack download',
+    'diag.copiedFormat': 'Copied ({n} chars)',
+    'diag.failed': 'Copy failed'
+  }
+};
+
+function normalizeLang(value) {
+  const text = String(value || '').trim().toLowerCase();
+  if (text.startsWith('zh')) return 'zh';
+  if (text.startsWith('en')) return 'en';
+  return '';
+}
+
+function detectInitialLang() {
+  const query = normalizeLang(new URLSearchParams(location.search).get('lang'));
+  if (query) return query;
+  try {
+    const stored = normalizeLang(localStorage.getItem('mcnr_lang'));
+    if (stored) return stored;
+  } catch (err) {
+    // 隐私模式下 localStorage 不可用时静默回退
+  }
+  return normalizeLang(navigator.language) || 'zh';
+}
+
+let currentLang = detectInitialLang();
+
+const RULE_NAME_EN = {
+  '拦截遥测流量': 'Block Telemetry',
+  '游戏主连接': 'Game Session',
+  '语音Mod流量': 'Voice Mod Traffic',
+  '登录验证与列表Ping': 'Auth & Server Ping',
+  '皮肤与资源包资产': 'Skin & Resource Assets',
+  '默认兜底规则': 'Default Fallback',
+  '默认直连': 'Default Direct'
+};
+
+function displayRuleName(name) {
+  if (currentLang !== 'en') return name;
+  return RULE_NAME_EN[name] || name;
+}
+
+function t(key, vars) {
+  const table = I18N[currentLang] || I18N.zh;
+  let text = table[key];
+  if (text === undefined) text = I18N.zh[key];
+  if (text === undefined) text = key;
+  if (vars) {
+    for (const [name, value] of Object.entries(vars)) {
+      text = text.replace('{' + name + '}', String(value));
+    }
+  }
+  return text;
+}
+
+function applyLanguage() {
+  document.documentElement.lang = currentLang === 'en' ? 'en' : 'zh-CN';
+  document.title = t('title');
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    el.textContent = t(el.getAttribute('data-i18n'));
+  });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+    el.setAttribute('placeholder', t(el.getAttribute('data-i18n-placeholder')));
+  });
+  document.querySelectorAll('[data-i18n-title]').forEach(el => {
+    el.setAttribute('title', t(el.getAttribute('data-i18n-title')));
+  });
+  if (!latestStats) {
+    const rawBox = document.getElementById('statsBox');
+    if (rawBox) rawBox.textContent = t('stats.rawPlaceholder');
+    const logCell = document.querySelector('#logRows td');
+    if (logCell) logCell.textContent = t('stats.initialLogs');
+  }
+  if (config) {
+    render();
+    if (saveStateKey) setSaveStateKey(saveStateKey, saveStateError);
+  } else {
+    const enabledText = document.getElementById('enabledText');
+    if (enabledText) enabledText.textContent = t('state.on');
+  }
+  if (latestStats) renderStats(latestStats);
+}
+
 const DOMAIN_GROUPS = [
   {
-    name: '微软 / Xbox 认证',
+    nameZh: '微软 / Xbox 认证',
+    nameEn: 'Microsoft / Xbox Auth',
     items: [
-      { domain: 'login.live.com', desc: '微软账号登录与令牌签发' },
-      { domain: 'login.microsoftonline.com', desc: '微软统一身份认证与 OAuth' },
-      { domain: 'user.auth.xboxlive.com', desc: 'Xbox Live 用户身份认证' },
-      { domain: 'xsts.auth.xboxlive.com', desc: 'Xbox XSTS 授权令牌签发' },
-      { domain: 'sisu.xboxlive.com', desc: 'Xbox 设备与账号设置服务' },
-      { domain: 'auth.xboxlive.com', desc: '旧版 Xbox Live 认证入口' }
+      { domain: 'login.live.com', descZh: '微软账号登录与令牌签发', descEn: 'Microsoft account login and token issuance' },
+      { domain: 'login.microsoftonline.com', descZh: '微软统一身份认证与 OAuth', descEn: 'Microsoft identity and OAuth' },
+      { domain: 'user.auth.xboxlive.com', descZh: 'Xbox Live 用户身份认证', descEn: 'Xbox Live user authentication' },
+      { domain: 'xsts.auth.xboxlive.com', descZh: 'Xbox XSTS 授权令牌签发', descEn: 'Xbox XSTS authorization tokens' },
+      { domain: 'sisu.xboxlive.com', descZh: 'Xbox 设备与账号设置服务', descEn: 'Xbox device and account settings' },
+      { domain: 'auth.xboxlive.com', descZh: '旧版 Xbox Live 认证入口', descEn: 'Legacy Xbox Live auth endpoint' }
     ]
   },
   {
-    name: 'Mojang / MC 账号与会话',
+    nameZh: 'Mojang / MC 账号与会话',
+    nameEn: 'Mojang / MC Account & Session',
     items: [
-      { domain: 'api.minecraftservices.com', desc: '微软正版令牌与权限接口' },
-      { domain: 'sessionserver.mojang.com', desc: '正版进服会话验证与档案' },
-      { domain: 'authserver.mojang.com', desc: '旧版 Mojang 登录认证' },
-      { domain: 'api.mojang.com', desc: 'Mojang 账号与 UUID 查询' },
-      { domain: 'launchermeta.mojang.com', desc: '启动器版本元数据' },
-      { domain: 'piston-meta.mojang.com', desc: '版本清单与资源索引' },
-      { domain: 'piston-data.mojang.com', desc: '游戏核心与资源包下载' },
-      { domain: '*.telemetry.minecraft.net', desc: '原版遥测数据上报' }
+      { domain: 'api.minecraftservices.com', descZh: '微软正版令牌与权限接口', descEn: 'Microsoft Minecraft token and entitlement API' },
+      { domain: 'sessionserver.mojang.com', descZh: '正版进服会话验证与档案', descEn: 'Game session validation and profiles' },
+      { domain: 'authserver.mojang.com', descZh: '旧版 Mojang 登录认证', descEn: 'Legacy Mojang login authentication' },
+      { domain: 'api.mojang.com', descZh: 'Mojang 账号与 UUID 查询', descEn: 'Mojang account and UUID lookup' },
+      { domain: 'launchermeta.mojang.com', descZh: '启动器版本元数据', descEn: 'Launcher version metadata' },
+      { domain: 'piston-meta.mojang.com', descZh: '版本清单与资源索引', descEn: 'Version manifests and asset indexes' },
+      { domain: 'piston-data.mojang.com', descZh: '游戏核心与资源包下载', descEn: 'Game core and resource downloads' },
+      { domain: '*.telemetry.minecraft.net', descZh: '原版遥测数据上报', descEn: 'Vanilla telemetry reporting' }
     ]
   },
   {
-    name: '皮肤 / 披风与资源 CDN',
+    nameZh: '皮肤 / 披风与资源 CDN',
+    nameEn: 'Skins / Capes & Resource CDN',
     items: [
-      { domain: 'textures.minecraft.net', desc: '玩家皮肤与披风贴图' },
-      { domain: 'resources.download.minecraft.net', desc: '原版音效与资源文件下载' },
-      { domain: 'libraries.minecraft.net', desc: '游戏运行库与原生库下载' },
-      { domain: 'assets.mojang.com', desc: '旧版游戏资源与声音文件' },
-      { domain: 'snoop.minecraft.net', desc: '游戏内行为遥测数据上报' }
+      { domain: 'textures.minecraft.net', descZh: '玩家皮肤与披风贴图', descEn: 'Player skins and cape textures' },
+      { domain: 'resources.download.minecraft.net', descZh: '原版音效与资源文件下载', descEn: 'Vanilla sounds and resource downloads' },
+      { domain: 'libraries.minecraft.net', descZh: '游戏运行库与原生库下载', descEn: 'Game libraries and native downloads' },
+      { domain: 'assets.mojang.com', descZh: '旧版游戏资源与声音文件', descEn: 'Legacy game assets and audio files' },
+      { domain: 'snoop.minecraft.net', descZh: '游戏内行为遥测数据上报', descEn: 'In-game behavior telemetry' }
     ]
   },
   {
-    name: 'Realms 领域',
+    nameZh: 'Realms 领域',
+    nameEn: 'Realms',
     items: [
-      { domain: 'pc.realms.minecraft.net', desc: 'Java 版 Realms 领域加入与配置' },
-      { domain: 'pocket.realms.minecraft.net', desc: '基岩版 Realms 领域服务' },
-      { domain: '*.realms.minecraft.net', desc: 'Realms 领域全部子域兜底' }
+      { domain: 'pc.realms.minecraft.net', descZh: 'Java 版 Realms 领域加入与配置', descEn: 'Java Realms join and configuration' },
+      { domain: 'pocket.realms.minecraft.net', descZh: '基岩版 Realms 领域服务', descEn: 'Bedrock Realms service' },
+      { domain: '*.realms.minecraft.net', descZh: 'Realms 领域全部子域兜底', descEn: 'Realms subdomain fallback' }
     ]
   },
   {
-    name: 'Forge 与 Mod 源',
+    nameZh: 'Forge 与 Mod 源',
+    nameEn: 'Forge & Mod Sources',
     items: [
-      { domain: 'files.minecraftforge.net', desc: 'Forge 版本检查与文件' },
-      { domain: 'maven.minecraftforge.net', desc: 'Forge 依赖库下载' },
-      { domain: 'api.modrinth.com', desc: 'Modrinth 模组接口查询' },
-      { domain: 'cdn.modrinth.com', desc: 'Modrinth 模组文件 CDN 下载' },
-      { domain: 'api.curseforge.com', desc: 'CurseForge 模组接口查询' },
-      { domain: 'edge.forgecdn.net', desc: 'CurseForge 与 Forge 文件 CDN' }
+      { domain: 'files.minecraftforge.net', descZh: 'Forge 版本检查与文件', descEn: 'Forge version checks and files' },
+      { domain: 'maven.minecraftforge.net', descZh: 'Forge 依赖库下载', descEn: 'Forge dependency downloads' },
+      { domain: 'api.modrinth.com', descZh: 'Modrinth 模组接口查询', descEn: 'Modrinth mod API queries' },
+      { domain: 'cdn.modrinth.com', descZh: 'Modrinth 模组文件 CDN 下载', descEn: 'Modrinth mod file CDN' },
+      { domain: 'api.curseforge.com', descZh: 'CurseForge 模组接口查询', descEn: 'CurseForge mod API queries' },
+      { domain: 'edge.forgecdn.net', descZh: 'CurseForge 与 Forge 文件 CDN', descEn: 'CurseForge and Forge file CDN' }
     ]
   }
 ];
+
+function groupName(groupDef) {
+  return currentLang === 'en' ? groupDef.nameEn : groupDef.nameZh;
+}
+
+function domainDesc(entry) {
+  return currentLang === 'en' ? entry.descEn : entry.descZh;
+}
 
 async function api(path, options = {}) {
   const headers = Object.assign({ 'X-MCNR-Token': token }, options.headers || {});
@@ -297,9 +585,22 @@ async function api(path, options = {}) {
   return response;
 }
 
+let saveStateKey = 'state.unmodified';
+let saveStateError = false;
+
 function setSaveState(text, isError) {
+  saveStateKey = '';
+  saveStateError = !!isError;
   const el = document.getElementById('saveState');
   el.textContent = text;
+  el.style.color = isError ? 'var(--red)' : 'var(--muted)';
+}
+
+function setSaveStateKey(key, isError) {
+  saveStateKey = key;
+  saveStateError = !!isError;
+  const el = document.getElementById('saveState');
+  el.textContent = t(key);
   el.style.color = isError ? 'var(--red)' : 'var(--muted)';
 }
 
@@ -311,12 +612,12 @@ function formatBytes(value) {
 }
 
 function formatSpeed(kbps) {
-  if (speedUnit === 'MB/s') return (kbps / 1024).toFixed(2) + ' MB/s，实际保存 ' + kbps + ' KB/s';
+  if (speedUnit === 'MB/s') return (kbps / 1024).toFixed(2) + ' MB/s' + t('speed.actualSave') + kbps + ' KB/s';
   return kbps + ' KB/s';
 }
 
 function formatSpeedShort(kbps) {
-  if (kbps <= 0) return '不限速';
+  if (kbps <= 0) return t('speed.unlimited');
   return speedUnit === 'MB/s' ? (kbps / 1024).toFixed(2) + ' MB/s' : kbps + ' KB/s';
 }
 
@@ -335,7 +636,7 @@ function outboundMode(outbound) {
 
 function render() {
   const enabled = !config.general || config.general.enabled !== false;
-  document.getElementById('enabledText').textContent = enabled ? '开' : '关';
+  document.getElementById('enabledText').textContent = enabled ? t('state.on') : t('state.off');
   document.getElementById('enabledSwitch').classList.toggle('on', enabled);
 
   const game = findOutbound('game_socks5', 'socks5');
@@ -372,7 +673,7 @@ function renderServers() {
     const cell = document.createElement('td');
     cell.colSpan = 3;
     cell.className = 'muted';
-    cell.textContent = '暂无逐服覆盖，默认按规则表分流';
+    cell.textContent = t('servers.empty');
     row.appendChild(cell);
     tbody.appendChild(row);
     return;
@@ -383,27 +684,27 @@ function renderServers() {
     address.textContent = key;
     const mode = document.createElement('td');
     const select = document.createElement('select');
-    for (const [value, label] of [['proxy', '代理'], ['direct', '直连'], ['default', '默认']]) {
+    for (const [value, key] of [['proxy', 'mode.proxy'], ['direct', 'mode.direct'], ['default', 'mode.default']]) {
       const option = document.createElement('option');
       option.value = value;
-      option.textContent = label;
+      option.textContent = t(key);
       if ((overrides[key] || 'default') === value) option.selected = true;
       select.appendChild(option);
     }
     select.onchange = () => {
       if (select.value === 'default') delete config.server_overrides[key];
       else config.server_overrides[key] = select.value;
-      setSaveState('未保存');
+      setSaveStateKey('state.unsaved', false);
       renderServers();
     };
     mode.appendChild(select);
     const action = document.createElement('td');
     const remove = document.createElement('button');
     remove.className = 'danger';
-    remove.textContent = '移除';
+    remove.textContent = t('action.remove');
     remove.onclick = () => {
       delete config.server_overrides[key];
-      setSaveState('未保存');
+      setSaveStateKey('state.unsaved', false);
       renderServers();
     };
     action.appendChild(remove);
@@ -455,12 +756,6 @@ function setDomainOutbound(domain, mode) {
   stripDomainFromOtherRules(domain, rule);
 }
 
-const TRAFFIC_DESC = {
-  mc_game_play: 'MC 联机主连接',
-  mc_status_ping: 'MC 列表测速',
-  asset_download: '资源包/资产下载'
-};
-
 function stripTargetPort(target) {
   let host = String(target || '').trim().toLowerCase();
   if (!host) return '';
@@ -482,11 +777,11 @@ function lookupDomainDesc(host) {
       if (pattern.startsWith('*.')) {
         const suffix = pattern.slice(1);
         if (host.endsWith(suffix) && host.length > suffix.length && suffix.length > wildcardLength) {
-          wildcardDesc = entry.desc;
+          wildcardDesc = domainDesc(entry);
           wildcardLength = suffix.length;
         }
       } else if (pattern === host) {
-        return entry.desc;
+        return domainDesc(entry);
       }
     }
   }
@@ -497,14 +792,16 @@ function describeTarget(target, trafficType) {
   const host = stripTargetPort(target);
   const matched = host ? lookupDomainDesc(host) : '';
   if (matched) return matched;
-  return TRAFFIC_DESC[String(trafficType || '').toLowerCase()] || '';
+  const key = 'traffic.' + String(trafficType || '').trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(I18N.zh, key)) return t(key);
+  return '';
 }
 
 function renderDomains() {
   const container = document.getElementById('domainGroups');
   container.innerHTML = '';
   for (const groupDef of DOMAIN_GROUPS) {
-    const groupName = groupDef.name;
+    const groupTitle = groupName(groupDef);
     const items = groupDef.items;
     const domains = items.map(entry => entry.domain);
     const group = document.createElement('div');
@@ -512,21 +809,21 @@ function renderDomains() {
     const head = document.createElement('div');
     head.className = 'head';
     const title = document.createElement('b');
-    title.textContent = groupName;
+    title.textContent = groupTitle;
     const allProxy = document.createElement('button');
     allProxy.className = 'small';
-    allProxy.textContent = '整组走代理';
+    allProxy.textContent = t('domains.allProxy');
     allProxy.onclick = () => {
       domains.forEach(domain => setDomainOutbound(domain, 'proxy'));
-      setSaveState('未保存');
+      setSaveStateKey('state.unsaved', false);
       renderDomains();
     };
     const allDirect = document.createElement('button');
     allDirect.className = 'small';
-    allDirect.textContent = '整组直连';
+    allDirect.textContent = t('domains.allDirect');
     allDirect.onclick = () => {
       domains.forEach(domain => setDomainOutbound(domain, 'direct'));
-      setSaveState('未保存');
+      setSaveStateKey('state.unsaved', false);
       renderDomains();
     };
     const actions = document.createElement('div');
@@ -543,15 +840,15 @@ function renderDomains() {
       name.textContent = domain;
       const desc = document.createElement('span');
       desc.className = 'domain-desc';
-      desc.textContent = entry.desc;
+      desc.textContent = domainDesc(entry);
       info.append(name, desc);
       const mode = domainOutbound(domain);
       const toggle = document.createElement('button');
       toggle.className = 'small' + (mode === 'proxy' ? ' active' : '');
-      toggle.textContent = mode === 'proxy' ? '代理' : '直连';
+      toggle.textContent = mode === 'proxy' ? t('mode.proxy') : t('mode.direct');
       toggle.onclick = () => {
         setDomainOutbound(domain, mode === 'proxy' ? 'direct' : 'proxy');
-        setSaveState('未保存');
+        setSaveStateKey('state.unsaved', false);
         renderDomains();
       };
       item.append(info, toggle);
@@ -570,7 +867,7 @@ async function loadConfig() {
   if (!config.rules) config.rules = [];
   if (!config.outbounds) config.outbounds = {};
   render();
-  setSaveState('已加载');
+  setSaveStateKey('state.loaded', false);
 }
 
 function applyUnifiedOutbound() {
@@ -586,7 +883,7 @@ function applyUnifiedOutbound() {
 
 document.getElementById('enabledSwitch').onclick = () => {
   config.general.enabled = !(config.general.enabled !== false);
-  setSaveState('未保存');
+  setSaveStateKey('state.unsaved', false);
   render();
 };
 document.getElementById('addServer').onclick = () => {
@@ -594,7 +891,7 @@ document.getElementById('addServer').onclick = () => {
   if (!server) return;
   config.server_overrides[server] = document.getElementById('newMode').value;
   document.getElementById('newServer').value = '';
-  setSaveState('未保存');
+  setSaveStateKey('state.unsaved', false);
   renderServers();
 };
 document.getElementById('unifiedOutbound').onchange = (e) => {
@@ -619,26 +916,26 @@ document.getElementById('gameType').onchange = () => {
   document.getElementById('gameSocks').disabled = outbound.type === 'direct';
   applyUnifiedOutbound();
   maybeAutoUnify();
-  setSaveState('未保存');
+  setSaveStateKey('state.unsaved', false);
 };
 document.getElementById('downloadType').onchange = () => {
   const outbound = findOutbound('download_socks5', 'socks5');
   outbound.type = document.getElementById('downloadType').value;
   document.getElementById('downloadSocks').disabled = outbound.type === 'direct';
   maybeAutoUnify();
-  setSaveState('未保存');
+  setSaveStateKey('state.unsaved', false);
 };
 document.getElementById('gameSocks').oninput = (e) => {
   const outbound = findOutbound('game_socks5', 'socks5');
   outbound.address = e.target.value.trim();
   applyUnifiedOutbound();
   maybeAutoUnify();
-  setSaveState('未保存');
+  setSaveStateKey('state.unsaved', false);
 };
 document.getElementById('downloadSocks').oninput = (e) => {
   findOutbound('download_socks5', 'socks5').address = e.target.value.trim();
   maybeAutoUnify();
-  setSaveState('未保存');
+  setSaveStateKey('state.unsaved', false);
 };
 
 function updateSpeed(kbps) {
@@ -654,7 +951,7 @@ function bindSpeed(id, configKey, labelId) {
   range.oninput = () => {
     config.qos[configKey] = Number(range.value);
     label.textContent = formatSpeedShort(Number(range.value));
-    setSaveState('未保存');
+    setSaveStateKey('state.unsaved', false);
   };
   label.onclick = () => {
     speedUnit = speedUnit === 'KB/s' ? 'MB/s' : 'KB/s';
@@ -672,7 +969,7 @@ document.querySelectorAll('[data-step]').forEach(button => {
     range.dispatchEvent(new Event('input'));
   };
 });
-document.getElementById('priorityLegend').onchange = () => setSaveState('提示');
+document.getElementById('priorityLegend').onchange = () => setSaveStateKey('state.hint', false);
 document.getElementById('saveBtn').onclick = async () => {
   try {
     const game = findOutbound('game_socks5', 'socks5');
@@ -689,9 +986,9 @@ document.getElementById('saveBtn').onclick = async () => {
     const response = await api('/api/config', { method: 'POST', body: JSON.stringify(config) });
     config = await response.json();
     render();
-    setSaveState('已保存并热重载');
+    setSaveStateKey('state.saved', false);
   } catch (err) {
-    setSaveState('保存失败：' + err.message, true);
+    setSaveState(t('state.saveFailed') + err.message, true);
   }
 };
 
@@ -704,8 +1001,11 @@ function renderStats(stats) {
   document.getElementById('cardTypes').textContent = Object.keys(types).length
     ? Object.entries(types).map(([k, v]) => k + '×' + v).join(' · ')
     : '-';
-  document.getElementById('statsSummary').textContent =
-    '活跃 P0：' + stats.active_p0 + ' · 上行 ' + formatBytes(stats.total_up_bytes) + ' · 下行 ' + formatBytes(stats.total_down_bytes);
+  document.getElementById('statsSummary').textContent = t('stats.summary', {
+    p0: stats.active_p0,
+    up: formatBytes(stats.total_up_bytes),
+    down: formatBytes(stats.total_down_bytes)
+  });
   document.getElementById('statsBox').textContent = JSON.stringify(stats, null, 2);
   const tbody = document.getElementById('logRows');
   tbody.innerHTML = '';
@@ -715,7 +1015,7 @@ function renderStats(stats) {
     const cell = document.createElement('td');
     cell.colSpan = 8;
     cell.className = 'muted';
-    cell.textContent = '暂无连接日志';
+    cell.textContent = t('stats.emptyLogs');
     row.appendChild(cell);
     tbody.appendChild(row);
     return;
@@ -723,8 +1023,12 @@ function renderStats(stats) {
   for (const log of logs) {
     const row = document.createElement('tr');
     const time = new Date(log.timestamp_ms).toLocaleTimeString();
-    const mode = log.via_proxy ? '代理' : (String(log.outbound).toLowerCase() === 'reject' ? '拒绝' : '直连');
-    const modeClass = log.via_proxy ? 'proxy' : (mode === '拒绝' ? 'reject' : 'direct');
+    const modeKey = log.via_proxy ? 'proxy' : (String(log.outbound).toLowerCase() === 'reject' ? 'reject' : 'direct');
+    const mode = t('log.mode.' + modeKey);
+    const modeClass = log.via_proxy ? 'proxy' : (modeKey === 'reject' ? 'reject' : 'direct');
+    const statusKey = String(log.status || 'unknown').toLowerCase();
+    const statusLabel = Object.prototype.hasOwnProperty.call(I18N.zh, 'status.' + statusKey)
+      ? t('status.' + statusKey) : String(log.status || '');
     const targetDesc = describeTarget(log.target, log.traffic_type);
     const targetHtml = '<div class="target-cell"><span class="target-host">' + escapeHtml(log.target) + '</span>'
       + (targetDesc ? '<span class="target-desc">' + escapeHtml(targetDesc) + '</span>' : '') + '</div>';
@@ -734,7 +1038,7 @@ function renderStats(stats) {
       '<td><span class="tag ' + modeClass + '">' + mode + '</span> ' + escapeHtml(log.outbound) + '</td>' +
       '<td>' + escapeHtml(log.protocol) + '</td>' +
       '<td>' + escapeHtml(log.priority) + '</td>' +
-      '<td><span class="tag ' + escapeHtml(log.status) + '">' + escapeHtml(log.status) + '</span></td>' +
+      '<td><span class="tag ' + escapeHtml(log.status) + '">' + escapeHtml(statusLabel) + '</span></td>' +
       '<td>' + formatBytes(log.up_bytes) + '</td>' +
       '<td>' + formatBytes(log.down_bytes) + '</td>';
     tbody.appendChild(row);
@@ -752,7 +1056,7 @@ async function refreshStats() {
     const response = await api('/stats');
     renderStats(await response.json());
   } catch (err) {
-    document.getElementById('statsBox').textContent = '查询失败：' + err.message;
+    document.getElementById('statsBox').textContent = t('stats.queryFailed') + err.message;
   }
 }
 function pad2(num) {
@@ -892,28 +1196,38 @@ async function copyText(text) {
 }
 
 document.getElementById('refreshStats').onclick = refreshStats;
+document.getElementById('langToggle').onclick = () => {
+  currentLang = currentLang === 'zh' ? 'en' : 'zh';
+  try {
+    localStorage.setItem('mcnr_lang', currentLang);
+  } catch (err) {
+    // 隐私模式下 localStorage 不可用时仅本次切换有效
+  }
+  applyLanguage();
+};
 document.getElementById('copyDiag').onclick = async () => {
   const button = document.getElementById('copyDiag');
   try {
     await refreshStats();
     const text = buildDiagnosticsText();
     const ok = await copyText(text);
-    button.textContent = ok ? ('已复制(' + text.length + '字)') : '复制失败';
+    button.textContent = ok ? t('diag.copiedFormat', { n: text.length }) : t('diag.failed');
   } catch (err) {
-    button.textContent = '复制失败';
+    button.textContent = t('diag.failed');
   }
-  setTimeout(() => { button.textContent = '复制诊断(AI极简)'; }, 2000);
+  setTimeout(() => { button.textContent = t('stats.copyDiag'); }, 2000);
 };
 document.getElementById('clearLogs').onclick = async () => {
   try {
     await api('/api/logs/clear', { method: 'POST' });
     refreshStats();
   } catch (err) {
-    document.getElementById('statsBox').textContent = '清空日志失败：' + err.message;
+    document.getElementById('statsBox').textContent = t('stats.clearFailed') + err.message;
   }
 };
 
-loadConfig().then(refreshStats).catch(err => setSaveState('加载失败：' + err.message, true));
+applyLanguage();
+loadConfig().then(refreshStats).catch(err => setSaveState(t('state.loadFailed') + err.message, true));
 setInterval(refreshStats, 2000);
 </script>
 </body>

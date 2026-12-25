@@ -154,6 +154,9 @@ pub async fn connect_through_proxy(
 /// 与上游完成方法协商（含可选用户名密码鉴权），返回已就绪的控制连接。
 async fn open_control(config: &OutboundConfig) -> Result<TcpStream, OutboundError> {
     let mut stream = TcpStream::connect(&config.address).await?;
+    if let Err(err) = stream.set_nodelay(true) {
+        tracing::debug!("SOCKS5 出站设置 TCP_NODELAY 失败（{}）：{err}", config.address);
+    }
     stream.write_all(&[0x05, 0x01, 0x00]).await?;
     stream.flush().await?;
 

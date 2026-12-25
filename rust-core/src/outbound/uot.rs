@@ -24,6 +24,9 @@ impl UotChannel {
         port: u16,
     ) -> Result<Self, OutboundError> {
         let mut stream = connect_through_proxy(config, magic_host, 0).await?;
+        if let Err(err) = stream.set_nodelay(true) {
+            tracing::debug!("UoT 承载 TCP 设置 TCP_NODELAY 失败（{magic_host}）：{err}");
+        }
         let mut handshake = Vec::with_capacity(4 + host.len());
         handshake.push(0x01);
         push_addr(&mut handshake, host, port)?;

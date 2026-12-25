@@ -1,0 +1,13 @@
+{
+  "mcnr.lang.code": "en",
+  "mcnr.route.on": "Route: ON",
+  "mcnr.route.off": "Route: OFF",
+  "mcnr.panel.advanced": "Web Panel",
+  "mcnr.panel.copy": "Copy Panel URL",
+  "mcnr.panel.copied": "URL Copied",
+  "mcnr.panel.open": "Open in Browser",
+  "mcnr.server.unselected": "Server: Not Selected",
+  "mcnr.server.proxy": "Server: Proxy",
+  "mcnr.server.direct": "Server: Direct",
+  "mcnr.server.default": "Server: Auto"
+}

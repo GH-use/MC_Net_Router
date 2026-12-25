@@ -185,6 +185,9 @@ async fn accept_loop(listener: TcpListener, router: Arc<Router>) {
     loop {
         match listener.accept().await {
             Ok((stream, peer)) => {
+                if let Err(err) = stream.set_nodelay(true) {
+                    tracing::debug!("设置入站连接 TCP_NODELAY 失败（对端 {peer}）：{err}");
+                }
                 let router = Arc::clone(&router);
                 tokio::spawn(async move {
                     if let Err(err) = dispatch(stream, router, peer).await {

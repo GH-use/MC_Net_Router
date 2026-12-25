@@ -1,0 +1,13 @@
+{
+  "mcnr.lang.code": "zh",
+  "mcnr.route.on": "路由: 开",
+  "mcnr.route.off": "路由: 关",
+  "mcnr.panel.advanced": "高级设置面板",
+  "mcnr.panel.copy": "复制面板地址",
+  "mcnr.panel.copied": "已复制地址",
+  "mcnr.panel.open": "在浏览器中打开",
+  "mcnr.server.unselected": "本服: 未选服",
+  "mcnr.server.proxy": "本服: 代理",
+  "mcnr.server.direct": "本服: 直连",
+  "mcnr.server.default": "本服: 默认"
+}

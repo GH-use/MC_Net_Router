@@ -12,8 +12,17 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::config::Priority;
 
-/// 单次限速复制使用的分片大小（16 KiB）。
-const COPY_CHUNK: usize = 16 * 1024;
+/// P0/P1 低延迟转发的分片大小（16 KiB）。
+const COPY_CHUNK_FAST: usize = 16 * 1024;
+/// P2/P3 批量下载转发的分片大小（32 KiB）。
+const COPY_CHUNK_BULK: usize = 32 * 1024;
+
+fn copy_chunk_size(priority: Priority) -> usize {
+    match priority {
+        Priority::P0 | Priority::P1 => COPY_CHUNK_FAST,
+        _ => COPY_CHUNK_BULK,
+    }
+}
 
 struct BucketState {
     tokens: f64,
@@ -33,7 +42,7 @@ impl RateLimiter {
         let rate = (kbps.max(1) as f64) * 1024.0;
         RateLimiter {
             rate_bytes_per_sec: rate,
-            capacity: (rate / 8.0).max(COPY_CHUNK as f64),
+            capacity: (rate / 8.0).max(COPY_CHUNK_BULK as f64),
             state: AsyncMutex::new(BucketState {
                 tokens: 0.0,
                 last: Instant::now(),
@@ -82,7 +91,7 @@ impl P0Tracker {
 
     /// 进入 P0 作用域，返回的守卫析构时自动减计数。
     pub fn enter(self: &Arc<Self>) -> P0Guard {
-        self.active.fetch_add(1, Ordering::SeqCst);
+        self.active.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut guard) = self.zero_since.lock() {
             *guard = None;
         }
@@ -94,12 +103,12 @@ impl P0Tracker {
 
     /// 当前活跃 P0 连接数。
     pub fn active_count(&self) -> usize {
-        self.active.load(Ordering::SeqCst)
+        self.active.load(Ordering::Relaxed)
     }
 
     /// P0 是否处于活跃或冷却窗口内（决定 P2/P3 是否限速）。
     pub fn p0_busy(&self) -> bool {
-        if self.active.load(Ordering::SeqCst) > 0 {
+        if self.active.load(Ordering::Relaxed) > 0 {
             return true;
         }
         match self.zero_since.lock() {
@@ -124,7 +133,7 @@ impl Drop for P0Guard {
             return;
         }
         self.active = false;
-        let previous = self.tracker.active.fetch_sub(1, Ordering::SeqCst);
+        let previous = self.tracker.active.fetch_sub(1, Ordering::Relaxed);
         if previous <= 1 {
             if let Ok(mut guard) = self.tracker.zero_since.lock() {
                 *guard = Some(Instant::now());
@@ -223,7 +232,7 @@ where
     W: AsyncWrite + Unpin,
 {
     let bucket = qos.as_ref().and_then(|manager| manager.limiter_for(priority));
-    let mut buf = vec![0u8; COPY_CHUNK];
+    let mut buf = vec![0u8; copy_chunk_size(priority)];
     let mut total: u64 = 0;
     loop {
         let read = reader.read(&mut buf).await?;
@@ -318,5 +327,31 @@ mod tests {
             .expect("复制应成功");
         assert_eq!(copied, payload.len() as u64);
         assert!(started.elapsed() < Duration::from_millis(200));
+    }
+
+    #[test]
+    fn test_copy_chunk_sizes_by_priority() {
+        assert_eq!(copy_chunk_size(Priority::P0), 16 * 1024);
+        assert_eq!(copy_chunk_size(Priority::P1), 16 * 1024);
+        assert_eq!(copy_chunk_size(Priority::P2), 32 * 1024);
+        assert_eq!(copy_chunk_size(Priority::P3), 32 * 1024);
+    }
+
+    #[tokio::test]
+    async fn test_tiered_buffers_preserve_large_payloads() {
+        let payload = (0..(96 * 1024)).map(|index| (index % 251) as u8).collect::<Vec<u8>>();
+        for priority in [Priority::P0, Priority::P3] {
+            let (mut client, server) = tokio::io::duplex(8 * 1024);
+            let data = payload.clone();
+            tokio::spawn(async move {
+                let _ = client.write_all(&data).await;
+            });
+            let mut out = Vec::new();
+            let copied = copy_with_limit(server, &mut out, None, priority, None)
+                .await
+                .expect("大载荷复制应成功");
+            assert_eq!(copied, payload.len() as u64);
+            assert_eq!(out, payload, "16KB/32KB 分级缓冲不得破坏数据完整性");
+        }
     }
 }

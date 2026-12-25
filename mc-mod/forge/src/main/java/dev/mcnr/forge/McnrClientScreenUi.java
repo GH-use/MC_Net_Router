@@ -28,6 +28,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import dev.mcnr.McNetRouter;
+import dev.mcnr.i18n.McnrI18n;
 
 /**
  * 客户端原生游戏内按钮 UI（零 net.minecraft.* import，全部反射适配）：
@@ -46,12 +47,12 @@ public final class McnrClientScreenUi {
     private static final String SCREEN_RELEASE_PRE_EVENT = "net.minecraftforge.client.event.ScreenEvent$MouseButtonReleased$Pre";
     private static final int BUTTON_HEIGHT = 20;
     private static final int MARGIN = 6;
-    private static final int GAP = 4;
-    private static final int ADVANCED_WIDTH = 112;
-    private static final int TOGGLE_WIDTH = 92;
-    private static final int SERVER_WIDTH = 116;
-    private static final int COPY_WIDTH = 112;
-    private static final int OPEN_WIDTH = 132;
+    private static final int GAP = 6;
+    private static final int ADVANCED_WIDTH = 126;
+    private static final int TOGGLE_WIDTH = 104;
+    private static final int SERVER_WIDTH = 154;
+    private static final int COPY_WIDTH = 128;
+    private static final int OPEN_WIDTH = 144;
 
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(1))
@@ -425,7 +426,8 @@ public final class McnrClientScreenUi {
             copiedFeedback = false;
             rebuild(screen, kind, eventRef);
         };
-        Object advanced = createButton("高级设置面板", x, top, ADVANCED_WIDTH, BUTTON_HEIGHT, advancedAction);
+        Object advanced = createButton(McnrI18n.translate("mcnr.panel.advanced"),
+                x, top, ADVANCED_WIDTH, BUTTON_HEIGHT, advancedAction);
         addTrackedWidget(screen, advanced, x, top, ADVANCED_WIDTH, BUTTON_HEIGHT, advancedAction, widgets, eventRef);
 
         x -= GAP + TOGGLE_WIDTH;
@@ -434,13 +436,15 @@ public final class McnrClientScreenUi {
             sendToggle("{\"enabled\":" + globalEnabled + "}");
             rebuild(screen, kind, eventRef);
         };
-        Object toggle = createButton(globalEnabled ? "路由: 开" : "路由: 关", x, top, TOGGLE_WIDTH, BUTTON_HEIGHT, toggleAction);
+        Object toggle = createButton(globalEnabled ? McnrI18n.translate("mcnr.route.on")
+                : McnrI18n.translate("mcnr.route.off"), x, top, TOGGLE_WIDTH, BUTTON_HEIGHT, toggleAction);
         addTrackedWidget(screen, toggle, x, top, TOGGLE_WIDTH, BUTTON_HEIGHT, toggleAction, widgets, eventRef);
 
         if ("multiplayer".equals(kind)) {
             String server = readSelectedServer(screen);
             String mode = server == null ? "default" : SERVER_MODES.getOrDefault(server, "default");
-            String serverLabel = server == null ? "本服: 未选服" : "本服: " + modeLabel(mode);
+            String serverLabel = server == null ? McnrI18n.translate("mcnr.server.unselected")
+                    : McnrI18n.translate(serverModeKey(mode));
             x -= GAP + SERVER_WIDTH;
             Runnable serverAction = () -> {
                 String latest = readSelectedServer(screen);
@@ -471,11 +475,13 @@ public final class McnrClientScreenUi {
                     rebuild(screen, kind, eventRef);
                 }
             };
-            Object copy = createButton(copiedFeedback ? "已复制地址" : "复制面板地址",
+            Object copy = createButton(copiedFeedback ? McnrI18n.translate("mcnr.panel.copied")
+                    : McnrI18n.translate("mcnr.panel.copy"),
                     copyX, actionsY, COPY_WIDTH, BUTTON_HEIGHT, copyAction);
             addTrackedWidget(screen, copy, copyX, actionsY, COPY_WIDTH, BUTTON_HEIGHT, copyAction, widgets, eventRef);
             Runnable openAction = () -> openBrowser(panelUrl());
-            Object open = createButton("在浏览器中打开", openX, actionsY, OPEN_WIDTH, BUTTON_HEIGHT, openAction);
+            Object open = createButton(McnrI18n.translate("mcnr.panel.open"),
+                    openX, actionsY, OPEN_WIDTH, BUTTON_HEIGHT, openAction);
             addTrackedWidget(screen, open, openX, actionsY, OPEN_WIDTH, BUTTON_HEIGHT, openAction, widgets, eventRef);
         }
         if (!widgets.isEmpty()) {
@@ -1001,14 +1007,14 @@ public final class McnrClientScreenUi {
         return false;
     }
 
-    private static String modeLabel(String mode) {
+    private static String serverModeKey(String mode) {
         switch (mode) {
             case "proxy":
-                return "代理";
+                return "mcnr.server.proxy";
             case "direct":
-                return "直连";
+                return "mcnr.server.direct";
             default:
-                return "默认";
+                return "mcnr.server.default";
         }
     }
 
@@ -1030,7 +1036,8 @@ public final class McnrClientScreenUi {
             LOGGER.warn("Sidecar 尚未就绪，无法生成高级配置面板地址");
             return "";
         }
-        return "http://127.0.0.1:" + apiPort + "/ui?token=" + token;
+        return McnrI18n.appendLanguage("http://127.0.0.1:" + apiPort + "/ui?token=" + token,
+                McnrI18n.currentLanguageCode());
     }
 
     private static boolean copyToClipboard(String text) {

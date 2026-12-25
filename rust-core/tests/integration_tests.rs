@@ -1181,3 +1181,40 @@ fn scenario_13_socks5_pure_ip_unlisted_sni_direct_log_target() {
     assert!(stats.contains("\"via_proxy\":false"), "直连日志应标记 via_proxy=false：{stats}");
     drop(stream);
 }
+
+// ---------------------------------------------------------------------------
+// 场景 14：回环入站大载荷经分级缓冲转发后数据完整
+// ---------------------------------------------------------------------------
+
+#[test]
+fn scenario_14_loopback_large_payload_integrity() {
+    let echo = spawn_echo_server();
+    let rules = "[[rules]]\nname = \"兜底直连\"\npriority = \"P3\"\noutbound = \"direct\"\n";
+    let sidecar = start_sidecar(&base_config(rules));
+
+    let mut stream = connect_proxy(sidecar.proxy_port);
+    stream
+        .write_all(&build_mcnr_request(&sidecar.token, 0x01, "127.0.0.1", echo.port(), META))
+        .expect("写出 MCNR 请求失败");
+    assert_eq!(read_mcnr_status(&mut stream), [0x4D, 0x00], "回环连接应被接受");
+
+    let payload = (0..(64 * 1024)).map(|index| (index % 251) as u8).collect::<Vec<u8>>();
+    stream.write_all(&payload).expect("写出大载荷失败");
+    let echoed = read_exact_or_panic(&mut stream, payload.len());
+    assert_eq!(echoed, payload, "回环大载荷经转发后必须逐字节一致");
+    drop(stream);
+}
+
+// ---------------------------------------------------------------------------
+// Web UI 双语标记静态门禁
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_web_ui_bilingual_markers_present() {
+    let html = include_str!("../src/web_ui.html");
+    assert!(html.contains("const I18N = {"), "Web 面板必须内置 I18N 字典");
+    assert!(html.contains("mcnr_lang"), "Web 面板必须支持 localStorage 语言记忆");
+    assert!(html.contains("get('lang')"), "Web 面板必须支持 ?lang= 查询参数");
+    assert!(html.contains("id=\"langToggle\""), "Web 面板必须提供语言切换按钮");
+    assert!(html.contains("currentLang = detectInitialLang()"), "Web 面板必须按优先级初始化语言");
+}

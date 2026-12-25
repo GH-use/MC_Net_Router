@@ -17,6 +17,9 @@ impl OutboundTransport for DirectOutbound {
     ) -> OutFuture<'a, Result<TcpStream, OutboundError>> {
         Box::pin(async move {
             let stream = TcpStream::connect((host, port)).await?;
+            if let Err(err) = stream.set_nodelay(true) {
+                tracing::debug!("直连出站设置 TCP_NODELAY 失败（{host}:{port}）：{err}");
+            }
             Ok(stream)
         })
     }
