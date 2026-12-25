@@ -1,5 +1,5 @@
 # MC-Net-Router 独立发版流水线（仅由 v* Tag 触发，与日常 CI 严格解耦）
-# 单 Windows Job：源码与禁词门禁 → Web 内嵌 JS 语法校验 → Rust 测试与脱敏 release 构建 →
+# 单 Windows Job：源码门禁 → Web 内嵌 JS 语法校验 → Rust 测试与脱敏 release 构建 →
 # Forge Mod 打包 → 生成 .sha256 → 自动创建 GitHub Release（中英双语 Release Notes）。
 # 产物严禁附带 .pdb 或任何私有文件；全部构建仅在本云端流水线执行。
 
