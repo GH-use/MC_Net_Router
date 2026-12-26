@@ -387,13 +387,20 @@ impl Config {
     }
 }
 
+/// 返回用于日志展示的配置文件名，避免输出含用户名的绝对路径。
+pub fn display_file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "mc-net-router.toml".to_string())
+}
+
 /// 读取配置；文件不存在时自动创建父目录与默认配置并继续启动，任何失败都不阻断进程。
 pub fn load_or_create(path: &Path) -> Config {
     if path.exists() {
         match std::fs::read_to_string(path) {
             Ok(text) => match toml::from_str::<Config>(&text) {
                 Ok(config) => {
-                    tracing::info!(path = %path.display(), "配置加载成功");
+                    tracing::info!(file = %display_file_name(path), "配置加载成功");
                     return config;
                 }
                 Err(err) => {
@@ -421,7 +428,7 @@ pub fn load_or_create(path: &Path) -> Config {
             if let Err(err) = std::fs::write(path, text) {
                 tracing::warn!("默认配置文件写入失败：{err}");
             } else {
-                tracing::info!(path = %path.display(), "已生成默认配置文件");
+                tracing::info!(file = %display_file_name(path), "已生成默认配置文件");
             }
         }
         Err(err) => tracing::warn!("默认配置序列化失败：{err}"),
@@ -579,6 +586,13 @@ mod tests {
         let rule2 = config.match_rule(&ctx2).expect("应命中默认兜底规则");
         assert_eq!(rule2.outbound, "direct");
         assert_eq!(rule2.priority, Priority::P3);
+    }
+
+    #[test]
+    fn test_display_file_name_strips_directories() {
+        let path = Path::new("nested/game/config/mc-net-router.toml");
+        assert_eq!(display_file_name(path), "mc-net-router.toml");
+        assert!(!display_file_name(path).contains('/'));
     }
 
     #[test]

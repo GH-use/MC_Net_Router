@@ -185,7 +185,7 @@ $env:MCNR_LOG_LEVEL = "debug"
 
 全部编译与测试均在 GitHub Actions 的 `windows-latest` 云端运行，不需要本地构建。
 
-- `.github/workflows/ci.yml`：执行公开文件禁词门禁、内嵌 JS `node --check`、Rust 测试与 release 构建、Java 17 测试、Forge JAR 打包，并上传 `mc-net-router-forge-windows`。
+- `.github/workflows/ci.yml`：执行源码检查、内嵌 JS `node --check`、Rust 测试与 release 构建、Java 17 测试、Forge JAR 打包，并上传 `mc-net-router-forge-windows`。
 - `.github/workflows/release.yml`：仅由 `v*` Tag 触发；使用路径重映射与符号剥离构建，生成 `.sha256`，校验不含 `.pdb`，并自动创建带中英双语说明的 GitHub Release。
 
 ## 常见问题

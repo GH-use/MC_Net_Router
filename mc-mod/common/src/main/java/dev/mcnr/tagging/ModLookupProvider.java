@@ -4,7 +4,7 @@ import java.util.Optional;
 
 /**
  * Mod 识别提供器：根据调用栈中的类名推断发起连接的 Mod。
- * Phase 2 提供通用启发式实现，Phase 3 可由 Forge 侧替换为真实 Mod 列表查询。
+ * 当前提供通用启发式实现，后续可由 Forge 侧替换为真实 Mod 列表查询。
  */
 @FunctionalInterface
 public interface ModLookupProvider {

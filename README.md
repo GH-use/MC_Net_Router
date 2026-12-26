@@ -185,7 +185,7 @@ $env:MCNR_LOG_LEVEL = "debug"
 
 All compilation and tests run in GitHub Actions on `windows-latest`; no local build is required.
 
-- `.github/workflows/ci.yml`: runs the forbidden-term gate, embedded JS `node --check`, Rust tests and release build, Java 17 tests, Forge JAR packaging, and uploads `mc-net-router-forge-windows`.
+- `.github/workflows/ci.yml`: runs source checks, embedded JS `node --check`, Rust tests and release build, Java 17 tests, Forge JAR packaging, and uploads `mc-net-router-forge-windows`.
 - `.github/workflows/release.yml`: triggered only by `v*` tags; builds with remapped paths and stripped symbols, generates `.sha256`, checks that no `.pdb` is shipped, and publishes a GitHub Release with bilingual notes.
 
 ## FAQ

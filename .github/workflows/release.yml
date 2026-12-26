@@ -1,7 +1,7 @@
 # MC-Net-Router 独立发版流水线（仅由 v* Tag 触发，与日常 CI 严格解耦）
-# 单 Windows Job：源码门禁 → Web 内嵌 JS 语法校验 → Rust 测试与脱敏 release 构建 →
+# 单 Windows Job：源码门禁 → Web 内嵌 JS 语法校验 → Rust 测试与 release 构建 →
 # Forge Mod 打包 → 生成 .sha256 → 自动创建 GitHub Release（中英双语 Release Notes）。
-# 产物严禁附带 .pdb 或任何私有文件；全部构建仅在本云端流水线执行。
+# 产物不附带 .pdb 或本地临时文件；全部构建仅在本云端流水线执行。
 
 name: Release
 
@@ -68,11 +68,13 @@ jobs:
         working-directory: rust-core
         run: cargo test --all-targets -- --nocapture
 
-      - name: release 构建（Windows x86_64，路径脱敏，严格阻断门禁）
+      - name: release 构建（Windows x86_64，严格阻断门禁）
         shell: pwsh
         working-directory: rust-core
         run: |
-          $env:RUSTFLAGS = "--remap-path-prefix=$($env:GITHUB_WORKSPACE)=mcnr-workspace --remap-path-prefix=$($env:USERPROFILE)=mcnr-home"
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+          $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE ".rustup" }
+          $env:RUSTFLAGS = "--remap-path-prefix=$($env:GITHUB_WORKSPACE)=mcnr-workspace --remap-path-prefix=$($env:USERPROFILE)=mcnr-home --remap-path-prefix=$cargoHome=mcnr-cargo --remap-path-prefix=$rustupHome=mcnr-rustup -C link-arg=/PDBALTPATH:%_PDB%"
           cargo build --release --target x86_64-pc-windows-msvc
 
       - name: 校验产物并装配至 mc-mod 资源目录
@@ -107,11 +109,11 @@ jobs:
         run: |
           set -euo pipefail
           if grep -rn "net\.minecraft\." mc-mod/common/src/main; then
-            echo "::error::mc-mod/common 出现 net.minecraft.* 引用，违反项目红线 5"
+            echo "::error::mc-mod/common 出现 net.minecraft.* 引用，不符合项目依赖约束"
             exit 1
           fi
           if grep -rn "net\.minecraftforge\." mc-mod/common/src/main; then
-            echo "::error::mc-mod/common 出现 net.minecraftforge.* 引用，违反项目红线 5"
+            echo "::error::mc-mod/common 出现 net.minecraftforge.* 引用，不符合项目依赖约束"
             exit 1
           fi
           echo "静态检查通过：mc-mod/common 未引用 net.minecraft.* 与 net.minecraftforge.*"
@@ -149,7 +151,7 @@ jobs:
           cd dist
           sha256sum "mc-net-router-forge-${GITHUB_REF_NAME}.jar" | awk '{print tolower($1)}' > "mc-net-router-forge-${GITHUB_REF_NAME}.jar.sha256"
           if find . -iname '*.pdb' | grep -q .; then
-            echo "::error::发版产物包含 .pdb，违反隐私与产物脱敏红线"
+            echo "::error::发版产物包含 .pdb，不符合产物要求"
             exit 1
           fi
           ls -l

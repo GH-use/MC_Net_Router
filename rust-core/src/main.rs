@@ -103,7 +103,10 @@ fn spawn_config_watcher(router: Arc<Router>, path: PathBuf) {
             if current != last {
                 last = current;
                 match router.reload().await {
-                    Ok(()) => tracing::info!("检测到配置文件变化，已自动热重载：{}", path.display()),
+                    Ok(()) => tracing::info!(
+                        "检测到配置文件变化，已自动热重载：{}",
+                        config::display_file_name(&path)
+                    ),
                     Err(err) => tracing::warn!("配置文件热重载失败（保留旧配置）：{err}"),
                 }
             }

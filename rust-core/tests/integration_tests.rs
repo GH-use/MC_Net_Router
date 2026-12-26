@@ -1,4 +1,4 @@
-//! Phase 1 端到端集成测试：全部使用 `127.0.0.1:0` 动态端口与本地 Mock 服务，零外网依赖。
+//! 端到端集成测试：全部使用 `127.0.0.1:0` 动态端口与本地 Mock 服务，零外网依赖。
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener as StdTcpListener, TcpStream as StdTcpStream, UdpSocket};

@@ -210,7 +210,7 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 10px; }
     <div class="row">
       <button id="refreshStats" data-i18n="stats.refresh">刷新统计</button>
       <button id="clearLogs" data-i18n="stats.clear">清空日志</button>
-      <button id="copyDiag" data-i18n="stats.copyDiag">复制诊断(AI极简)</button>
+      <button id="copyDiag" data-i18n="stats.copyDiag">复制诊断</button>
       <span id="statsSummary" class="badge"></span>
     </div>
     <div class="logwrap">
@@ -287,7 +287,7 @@ const I18N = {
     'stats.byType': '按类型分布',
     'stats.refresh': '刷新统计',
     'stats.clear': '清空日志',
-    'stats.copyDiag': '复制诊断(AI极简)',
+    'stats.copyDiag': '复制诊断',
     'stats.col.time': '时间',
     'stats.col.target': '目标',
     'stats.col.mode': '方式',
@@ -383,7 +383,7 @@ const I18N = {
     'stats.byType': 'By Type',
     'stats.refresh': 'Refresh Stats',
     'stats.clear': 'Clear Logs',
-    'stats.copyDiag': 'Copy Diag (AI Compact)',
+    'stats.copyDiag': 'Compact Diagnostics',
     'stats.col.time': 'Time',
     'stats.col.target': 'Target',
     'stats.col.mode': 'Mode',
@@ -442,7 +442,7 @@ function detectInitialLang() {
     const stored = normalizeLang(localStorage.getItem('mcnr_lang'));
     if (stored) return stored;
   } catch (err) {
-    // 隐私模式下 localStorage 不可用时静默回退
+    // 本地存储不可用时静默回退
   }
   return normalizeLang(navigator.language) || 'zh';
 }
@@ -1201,7 +1201,7 @@ document.getElementById('langToggle').onclick = () => {
   try {
     localStorage.setItem('mcnr_lang', currentLang);
   } catch (err) {
-    // 隐私模式下 localStorage 不可用时仅本次切换有效
+    // localStorage 不可用时仅本次切换有效
   }
   applyLanguage();
 };
